@@ -306,6 +306,55 @@ function scalePct(value) {
   return Math.max(0, Math.min(100, ((value - TEMP_SCALE[0]) / (TEMP_SCALE[1] - TEMP_SCALE[0])) * 100));
 }
 
+// ------------------------------------------------------------ flow layout
+
+/**
+ * Geometry of the energy flow schematic (viewBox units, height 136). Pipes end
+ * exactly at the symbols they connect; the outgoing ones run as an S-curve and
+ * enter heating and hot water horizontally at the symbol's centre. On the phone
+ * there is no room for the kW texts next to the short pipes (the tiles show them).
+ */
+function flowLayout(compact) {
+  const W = compact ? 306 : 468;
+  const outdoor = compact ? { cx: 32, cy: 68, r: 24 } : { cx: 36, cy: 68, r: 26 };
+  const unit = compact ? { x: 84, y: 38, w: 56, h: 60 } : { x: 158, y: 38, w: 94, h: 60 };
+  const ncx = compact ? 208 : 364;
+  const heating = { cx: ncx, cy: 30, r: 22 };
+  const dhw = { cx: ncx, cy: 106, r: 22 };
+  const ucx = unit.x + unit.w / 2;
+  const ur = unit.x + unit.w;
+  const nl = ncx - heating.r;
+  const mx = nl - 16;
+  const tx = ncx + heating.r + (compact ? 4 : 6);
+  const bend = 8;
+  const out = (y1, cy) => {
+    const up = cy < y1 ? -1 : 1;
+    return `M ${ur} ${y1} H ${mx - bend} Q ${mx} ${y1} ${mx} ${y1 + up * bend} V ${cy - up * bend} Q ${mx} ${cy} ${mx + bend} ${cy} H ${nl}`;
+  };
+  const labels = {
+    elec: { x: ucx + 10, y: 18, anchor: "start", size: 12 },
+    outdoor_name: { x: outdoor.cx, y: 112, anchor: "middle", size: 12 },
+    outdoor_temp: { x: outdoor.cx, y: 128, anchor: "middle", size: 13 },
+    unit: { x: ucx, y: 88, anchor: "middle", size: 12 },
+    heating_name: { x: tx, y: 26, anchor: "start", size: 12 },
+    heating_temp: { x: tx, y: 42, anchor: "start", size: 13 },
+    dhw_name: { x: tx, y: 102, anchor: "start", size: 12 },
+    dhw_temp: { x: tx, y: 118, anchor: "start", size: 13 },
+  };
+  if (!compact) {
+    labels.env = { x: (outdoor.cx + outdoor.r + unit.x) / 2, y: 58, anchor: "middle", size: 11 };
+    labels.heat = { x: ur + 6, y: 44, anchor: "start", size: 11 };
+    labels.heat_dhw = { x: ur + 6, y: 100, anchor: "start", size: 11 };
+  }
+  return {
+    W: W, H: 136, outdoor: outdoor, unit: unit, heating: heating, dhw: dhw, labels: labels,
+    envPipe: { x0: outdoor.cx + outdoor.r, x1: unit.x, d: `M ${outdoor.cx + outdoor.r} ${outdoor.cy} H ${unit.x}` },
+    elecPipe: { d: `M ${ucx} 8 V ${unit.y}` },
+    heatingPipe: { x1: nl, y1: heating.cy, d: out(50, heating.cy) },
+    dhwPipe: { x1: nl, y1: dhw.cy, d: out(86, dhw.cy) },
+  };
+}
+
 // ------------------------------------------------------------ chart
 
 /** History (minimal response) → [[ms, kW], …] from midnight to now. */
@@ -721,62 +770,56 @@ class WaermequelleDashboardCard extends HTMLElement {
   /** Energy flow: air + electricity → heat pump → heating / hot water. */
   _flow(m, t, compact) {
     const v = m.values;
-    const W = compact ? 306 : 468;
+    const L = flowLayout(compact);
     const on = m.running;
-    const root = svg("svg", { class: `flow ${compact ? "compact" : "wide"}${on ? " running" : ""}`, viewBox: `0 0 ${W} 136` });
-    const uw = compact ? 76 : 94;
-    const ucx = compact ? 128 : 205;
-    const ul = ucx - uw / 2;
-    const ur = ucx + uw / 2;
-    const ncx = W - (compact ? 100 : 104);
-    const tx = ncx + 28;
-    const bend = ncx - 28;
+    const root = svg("svg", { class: `flow ${compact ? "compact" : "wide"}${on ? " running" : ""}`, viewBox: `0 0 ${L.W} ${L.H}` });
     const muted = "var(--secondary-text-color)";
     const strong = "var(--primary-text-color)";
     const soft = "rgba(127,127,127,0.12)";
-    const opacity = on ? 1 : 0.35;
+    const idle = "rgba(127,127,127,0.5)";
     const circuit = m.cooling ? "var(--hp-cold)" : "var(--hp-heat)";
 
     const pipe = (d, color, dots) =>
-      root.appendChild(svg("path", { class: dots ? "pipe dots" : "pipe", d: d, stroke: color, opacity: opacity }));
-    const text = (x, y, s, anchor, size, color, weight) =>
-      root.appendChild(svg("text", { x: x, y: y, "text-anchor": anchor || "middle", "font-size": size || 12, "font-weight": weight || 400, fill: color || muted }, s));
-    const node = (x, y, rad, path, color) => {
-      root.appendChild(svg("circle", { cx: x, cy: y, r: rad, fill: soft }));
-      const s = rad;
-      const g = root.appendChild(svg("svg", { x: x - s / 2, y: y - s / 2, width: s, height: s, viewBox: "0 0 24 24" }));
+      root.appendChild(svg("path", { class: dots ? "pipe dots" : "pipe", d: d, stroke: color, opacity: on ? 1 : 0.35 }));
+    const text = (key, s, color, weight) => {
+      const l = L.labels[key];
+      if (!l || s === "") return;
+      root.appendChild(svg("text", { x: l.x, y: l.y, "text-anchor": l.anchor, "font-size": l.size, "font-weight": weight || 400, fill: color || muted }, s));
+    };
+    const glyph = (cx, cy, size, path, color) => {
+      const g = root.appendChild(svg("svg", { x: cx - size / 2, y: cy - size / 2, width: size, height: size, viewBox: "0 0 24 24" }));
       g.appendChild(svg("path", { d: path, fill: color }));
     };
+    const node = (n, path, color, size) => {
+      root.appendChild(svg("circle", { cx: n.cx, cy: n.cy, r: n.r, fill: soft }));
+      glyph(n.cx, n.cy, size, path, color);
+    };
 
-    pipe(`M 62 68 L ${ul} 68`, "var(--hp-env)", true);
-    pipe(`M ${ucx} 8 L ${ucx} 38`, "var(--hp-elec)", true);
-    pipe(`M ${ur} 56 L ${bend - 8} 56 Q ${bend} 56 ${bend} 48 L ${bend} 36`, m.spaceActive ? circuit : "rgba(127,127,127,0.5)");
-    pipe(`M ${ur} 80 L ${bend - 8} 80 Q ${bend} 80 ${bend} 88 L ${bend} 100`, m.dhwActive ? "var(--hp-heat)" : "rgba(127,127,127,0.5)");
+    pipe(L.envPipe.d, "var(--hp-env)", true);
+    pipe(L.elecPipe.d, "var(--hp-elec)", true);
+    pipe(L.heatingPipe.d, m.spaceActive ? circuit : idle);
+    pipe(L.dhwPipe.d, m.dhwActive ? "var(--hp-heat)" : idle);
 
-    node(36, 68, 26, FLOW_ICONS.air, muted);
-    text(36, 112, t.outdoor);
-    text(36, 128, this._temp(v.outdoor_temperature, m), "middle", 13, strong, 500);
-    if (on && isFinite(m.environment)) {
-      text((62 + ul) / 2, 58, `${compact ? "" : t.environment + " "}${this._num(m.environment, 1)} kW`, "middle", 12, "var(--hp-env)");
+    node(L.outdoor, FLOW_ICONS.air, muted, L.outdoor.r);
+    root.appendChild(svg("rect", { x: L.unit.x, y: L.unit.y, width: L.unit.w, height: L.unit.h, rx: 12, fill: soft }));
+    glyph(L.unit.x + L.unit.w / 2, 60, 26, FLOW_ICONS.pump, on ? circuit : muted);
+    node(L.heating, FLOW_ICONS.radiator, m.spaceActive ? circuit : muted, 22);
+    node(L.dhw, FLOW_ICONS.boiler, m.dhwActive ? "var(--hp-heat)" : muted, 22);
+
+    text("outdoor_name", t.outdoor);
+    text("outdoor_temp", this._temp(v.outdoor_temperature, m), strong, 500);
+    if (on && isFinite(m.environment)) text("env", `${t.environment} ${this._num(m.environment, 1)} kW`, "var(--hp-env)");
+    text("elec", on ? `${this._num(v.power_consumption / 1000, 2)} kW` : `${this._num(v.power_consumption, 0)} W`, on ? "var(--hp-elec)" : muted);
+    text("unit", on && isFinite(v.compressor_frequency) ? `${this._num(v.compressor_frequency, 0)} Hz` : on ? "" : t.off);
+    if (on && isFinite(v.heating_power)) {
+      text(m.dhwActive ? "heat_dhw" : "heat", `${this._num(v.heating_power, 1)} kW`, m.dhwActive ? "var(--hp-heat)" : circuit);
     }
-    text(ucx + 10, 18, on ? `${this._num(v.power_consumption / 1000, 2)} kW` : `${this._num(v.power_consumption, 0)} W`,
-      "start", 12, on ? "var(--hp-elec)" : muted);
-
-    root.appendChild(svg("rect", { x: ul, y: 38, width: uw, height: 60, rx: 12, fill: soft }));
-    const s = 26;
-    const unit = root.appendChild(svg("svg", { x: ucx - s / 2, y: 60 - s / 2, width: s, height: s, viewBox: "0 0 24 24" }));
-    unit.appendChild(svg("path", { d: FLOW_ICONS.pump, fill: on ? circuit : muted }));
-    text(ucx, 88, on && isFinite(v.compressor_frequency) ? `${this._num(v.compressor_frequency, 0)} Hz` : on ? "" : t.off);
-    if (on && isFinite(v.heating_power)) text((ur + bend) / 2, m.dhwActive ? 96 : 48, `${this._num(v.heating_power, 1)} kW`, "middle", 12, m.dhwActive ? "var(--hp-heat)" : circuit);
-
-    node(ncx, 30, 22, FLOW_ICONS.radiator, m.spaceActive ? circuit : muted);
-    text(tx, 26, m.cooling ? t.cooling : t.heating, "start");
-    text(tx, 42, isFinite(v.return_temperature)
+    text("heating_name", m.cooling ? t.cooling : t.heating);
+    text("heating_temp", isFinite(v.return_temperature)
       ? `${this._num(v.flow_temperature, 0)}° → ${this._num(v.return_temperature, 0)}°`
-      : this._temp(v.flow_temperature, m), "start", 13, strong, 500);
-    node(ncx, 106, 22, FLOW_ICONS.boiler, m.dhwActive ? "var(--hp-heat)" : muted);
-    text(tx, 102, t.dhw, "start");
-    text(tx, 118, this._temp(v.dhw_temperature, m), "start", 13, strong, 500);
+      : this._temp(v.flow_temperature, m), strong, 500);
+    text("dhw_name", t.dhw);
+    text("dhw_temp", this._temp(v.dhw_temperature, m), strong, 500);
     return root;
   }
 
@@ -938,6 +981,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     chartPath: chartPath,
     chartPoints: chartPoints,
     discover: discover,
+    flowLayout: flowLayout,
     model: model,
     scalePct: scalePct,
   };
