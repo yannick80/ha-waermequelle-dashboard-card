@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] – 2026-12-04
+
 - Energy flow on narrow cards (phone): the air heat, electric power and heat output values are shown again, next to the pipes.
 
 ## [0.1.1] – 2026-12-04
