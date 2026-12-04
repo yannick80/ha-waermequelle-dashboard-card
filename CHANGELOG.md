@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.3] – 2026-12-04
+
 - Energy flow: the electric power is written in the same size as the air heat and heat output values.
 
 ## [0.1.2] – 2026-12-04
