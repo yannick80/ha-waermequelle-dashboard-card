@@ -527,5 +527,8 @@ for (const compact of [false, true]) {
     }
     // the kW values belong into the schematic in both widths
     for (const key of ["env", "elec", "heat", "heat_dhw"]) assert.ok(L.labels[key], `${key} label`);
+    // ... and look alike
+    const sizes = new Set(["env", "elec", "heat", "heat_dhw"].map((k) => L.labels[k].size));
+    assert.equal(sizes.size, 1, `kW labels in one font size, got ${[...sizes].join(", ")}`);
   });
 }

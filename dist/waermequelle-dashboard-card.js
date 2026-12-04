@@ -333,7 +333,7 @@ function flowLayout(compact) {
   };
   const labels = {
     // phone: left of the electricity pipe, so it stays clear of the heating symbol
-    elec: compact ? { x: ucx - 8, y: 18, anchor: "end", size: 12 } : { x: ucx + 10, y: 18, anchor: "start", size: 12 },
+    elec: compact ? { x: ucx - 8, y: 18, anchor: "end", size: 11 } : { x: ucx + 10, y: 18, anchor: "start", size: 11 },
     outdoor_name: { x: outdoor.cx, y: 112, anchor: "middle", size: 12 },
     outdoor_temp: { x: outdoor.cx, y: 128, anchor: "middle", size: 13 },
     unit: { x: ucx, y: 88, anchor: "middle", size: 12 },
