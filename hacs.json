@@ -1,0 +1,6 @@
+{
+  "name": "Wärmequelle Dashboard Card",
+  "filename": "waermequelle-dashboard-card.js",
+  "homeassistant": "2024.12.0",
+  "render_readme": true
+}
