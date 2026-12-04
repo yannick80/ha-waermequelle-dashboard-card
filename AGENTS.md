@@ -58,8 +58,8 @@ README.md, CHANGELOG.md, LICENSE
   `scalePct`) is DOM-free and exported through the test hook.
 - The flow schematic is drawn only from `flowLayout()`: pipes end exactly at
   the symbol edges, labels must not overlap symbols, the unit or each other
-  (checked with worst-case texts in the tests). Change geometry there, never
-  in `_flow`.
+  (checked with worst-case texts in the tests). Both widths show the air,
+  electricity and heat kW values. Change geometry there, never in `_flow`.
 - No silent empty card: without a heat pump the card shows a hint.
 - Editor: load `ha-form` via `loadCardHelpers()` before use; device selector
   filtered to the integration; it drops empty values and the defaults

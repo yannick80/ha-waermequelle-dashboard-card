@@ -312,12 +312,12 @@ function scalePct(value) {
  * Geometry of the energy flow schematic (viewBox units, height 136). Pipes end
  * exactly at the symbols they connect; the outgoing ones run as an S-curve and
  * enter heating and hot water horizontally at the symbol's centre. On the phone
- * there is no room for the kW texts next to the short pipes (the tiles show them).
+ * the symbols are smaller and the kW texts move next to the pipe ends.
  */
 function flowLayout(compact) {
   const W = compact ? 306 : 468;
-  const outdoor = compact ? { cx: 32, cy: 68, r: 24 } : { cx: 36, cy: 68, r: 26 };
-  const unit = compact ? { x: 84, y: 38, w: 56, h: 60 } : { x: 158, y: 38, w: 94, h: 60 };
+  const outdoor = compact ? { cx: 28, cy: 68, r: 20 } : { cx: 36, cy: 68, r: 26 };
+  const unit = compact ? { x: 96, y: 38, w: 52, h: 60 } : { x: 158, y: 38, w: 94, h: 60 };
   const ncx = compact ? 208 : 364;
   const heating = { cx: ncx, cy: 30, r: 22 };
   const dhw = { cx: ncx, cy: 106, r: 22 };
@@ -332,7 +332,8 @@ function flowLayout(compact) {
     return `M ${ur} ${y1} H ${mx - bend} Q ${mx} ${y1} ${mx} ${y1 + up * bend} V ${cy - up * bend} Q ${mx} ${cy} ${mx + bend} ${cy} H ${nl}`;
   };
   const labels = {
-    elec: { x: ucx + 10, y: 18, anchor: "start", size: 12 },
+    // phone: left of the electricity pipe, so it stays clear of the heating symbol
+    elec: compact ? { x: ucx - 8, y: 18, anchor: "end", size: 12 } : { x: ucx + 10, y: 18, anchor: "start", size: 12 },
     outdoor_name: { x: outdoor.cx, y: 112, anchor: "middle", size: 12 },
     outdoor_temp: { x: outdoor.cx, y: 128, anchor: "middle", size: 13 },
     unit: { x: ucx, y: 88, anchor: "middle", size: 12 },
@@ -341,13 +342,17 @@ function flowLayout(compact) {
     dhw_name: { x: tx, y: 102, anchor: "start", size: 12 },
     dhw_temp: { x: tx, y: 118, anchor: "start", size: 13 },
   };
-  if (!compact) {
-    labels.env = { x: (outdoor.cx + outdoor.r + unit.x) / 2, y: 58, anchor: "middle", size: 11 };
+  labels.env = { x: (outdoor.cx + outdoor.r + unit.x) / 2, y: 58, anchor: "middle", size: 11 };
+  if (compact) {
+    // short pipes: the heat output sits above / below the run into the symbol
+    labels.heat = { x: nl - 4, y: 22, anchor: "end", size: 11 };
+    labels.heat_dhw = { x: nl - 4, y: 124, anchor: "end", size: 11 };
+  } else {
     labels.heat = { x: ur + 6, y: 44, anchor: "start", size: 11 };
     labels.heat_dhw = { x: ur + 6, y: 100, anchor: "start", size: 11 };
   }
   return {
-    W: W, H: 136, outdoor: outdoor, unit: unit, heating: heating, dhw: dhw, labels: labels,
+    W: W, H: 136, compact: compact, outdoor: outdoor, unit: unit, heating: heating, dhw: dhw, labels: labels,
     envPipe: { x0: outdoor.cx + outdoor.r, x1: unit.x, d: `M ${outdoor.cx + outdoor.r} ${outdoor.cy} H ${unit.x}` },
     elecPipe: { d: `M ${ucx} 8 V ${unit.y}` },
     heatingPipe: { x1: nl, y1: heating.cy, d: out(50, heating.cy) },
@@ -808,7 +813,9 @@ class WaermequelleDashboardCard extends HTMLElement {
 
     text("outdoor_name", t.outdoor);
     text("outdoor_temp", this._temp(v.outdoor_temperature, m), strong, 500);
-    if (on && isFinite(m.environment)) text("env", `${t.environment} ${this._num(m.environment, 1)} kW`, "var(--hp-env)");
+    if (on && isFinite(m.environment)) {
+      text("env", `${L.compact ? "" : t.environment + " "}${this._num(m.environment, 1)} kW`, "var(--hp-env)");
+    }
     text("elec", on ? `${this._num(v.power_consumption / 1000, 2)} kW` : `${this._num(v.power_consumption, 0)} W`, on ? "var(--hp-elec)" : muted);
     text("unit", on && isFinite(v.compressor_frequency) ? `${this._num(v.compressor_frequency, 0)} Hz` : on ? "" : t.off);
     if (on && isFinite(v.heating_power)) {

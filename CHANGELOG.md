@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Energy flow on narrow cards (phone): the air heat, electric power and heat output values are shown again, next to the pipes.
+
 ## [0.1.1] – 2026-12-04
 
 - Energy flow: the pipes to heating and hot water now run as an S-curve and end in the symbols instead of next to them; on narrow cards (phone) the kW texts no longer sit on the pipes (the tiles show those values) and the air pipe is longer. During a hot water run the heat output is written at the hot water pipe.
