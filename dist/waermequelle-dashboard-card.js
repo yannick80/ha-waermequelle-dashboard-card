@@ -27,6 +27,7 @@ const ROLES = {
   heating_setpoint: "heating_setpoint",
   cooling_setpoint: "cooling_setpoint",
   fault: "fault",
+  dhw_run: "dhw_run",
   flow_temperature: "flow_temperature",
   return_temperature: "return_temperature",
   outdoor_temperature: "outdoor_temperature",
@@ -44,6 +45,7 @@ const ROLES = {
 const ROLE_DOMAIN = {
   power_switch: "switch", work_mode: "select", performance_mode: "select",
   dhw_setpoint: "number", heating_setpoint: "number", cooling_setpoint: "number", fault: "binary_sensor",
+  dhw_run: "binary_sensor",
 };
 
 const RUNNING_W = 100; // above this electric power the compressor counts as running
@@ -191,7 +193,8 @@ function stateOf(hass, id) {
 // ------------------------------------------------------------ discovery
 
 /** Map every role to an entity: config `entities:` first, then the integration's entities. */
-function discover(hass, config) {
+function discover(hass, config, roleMap) {
+  const map = roleMap || ROLES;
   const roles = {};
   const overrides = (config && config.entities) || {};
   const wanted = config && config.device;
@@ -216,11 +219,11 @@ function discover(hass, config) {
       if (byKey[e.translation_key] === undefined) byKey[e.translation_key] = id;
     }
   }
-  for (const role of Object.keys(ROLES)) {
+  for (const role of Object.keys(map)) {
     const override = overrides[role];
     if (typeof override === "string" && override) roles[role] = override;
-    else if (byKey[ROLES[role]]) {
-      const id = byKey[ROLES[role]];
+    else if (byKey[map[role]]) {
+      const id = byKey[map[role]];
       const domain = ROLE_DOMAIN[role] || "sensor";
       if (id.indexOf(domain + ".") === 0) roles[role] = id;
     }
@@ -277,6 +280,8 @@ function model(hass, config) {
       dhwActive = v.flow_temperature >= v.dhw_temperature - 2 && v.flow_temperature > v.heating_setpoint + DHW_MARGIN;
     }
   }
+  // integration 0.2.0+ estimates it with the same rule; its state wins
+  if (r.dhw_run && hass.states[r.dhw_run]) dhwActive = m.running && hass.states[r.dhw_run].state === "on";
   m.dhwActive = dhwActive;
   m.cooling = m.running && cooling && !dhwActive;
   m.spaceActive = m.running && !dhwActive;
@@ -960,11 +965,553 @@ class WaermequelleDashboardCardEditor extends HTMLElement {
   }
 }
 
+// ==================================================================== analysis card
+
+// role -> translation_key; statistics of these entities are analysed
+const ANALYSIS_ROLES = {
+  electric_energy: "electric_energy",
+  heat_energy: "heat_energy",
+  electric_energy_dhw: "electric_energy_dhw",
+  heat_energy_dhw: "heat_energy_dhw",
+  compressor_starts: "compressor_starts",
+  compressor_runtime: "compressor_runtime",
+  defrosts: "defrosts",
+  outdoor_temperature: "outdoor_temperature",
+  flow_temperature: "flow_temperature",
+};
+const PERIODS = ["7d", "30d", "month", "year", "season"];
+const BIN_K = 3; // width of the outdoor temperature groups
+const MIN_HOUR_KWH = 0.05; // hours with less heat do not count for groups and curve
+
+const ANALYSIS_STRINGS = {
+  de: {
+    title: "Wärmepumpe · Auswertung",
+    periods: { "7d": "7 Tage", "30d": "30 Tage", month: "Monat", year: "Jahr", season: "Heizperiode" },
+    electricity: "Strom", heat: "Wärme", cop: "Arbeitszahl",
+    heating: "Heizung", dhw: "Warmwasser", share: "{p} % des Stroms",
+    by_outdoor: "Arbeitszahl nach Außentemperatur",
+    curve: "Heizkurve (Stundenmittel)",
+    curve_fit: "≈ {f} °C Vorlauf bei 0 °C außen · {s} K mehr je K kälter",
+    curve_few: "Noch zu wenige Stunden für eine Heizkurve",
+    cycling: "Takten",
+    starts_day: "Starts pro Tag", cycle: "Ø Zykluslänge", runtime_day: "Laufzeit pro Tag", defrosts_day: "Abtauungen pro Tag",
+    starts_per_day: "Starts pro Tag",
+    loading: "Lade Statistik …",
+    no_data: "Für diesen Zeitraum gibt es noch keine Statistik. Home Assistant schreibt sie stündlich.",
+    not_found: "Keine Wärmepumpe gefunden. Richte die Integration „Tuya Heat Pump (local)“ ein.",
+    error: "Statistik nicht verfügbar: {e}",
+    since_note: "Warmwasser, Starts und Abtauungen erst ab Integration 0.2.0.",
+    editor: { device: "Wärmepumpe (leer = automatisch)", title: "Titel", period: "Zeitraum beim Öffnen" },
+  },
+  en: {
+    title: "Heat pump · analysis",
+    periods: { "7d": "7 days", "30d": "30 days", month: "Month", year: "Year", season: "Heating season" },
+    electricity: "Electricity", heat: "Heat", cop: "COP",
+    heating: "Heating", dhw: "Hot water", share: "{p} % of the electricity",
+    by_outdoor: "COP by outdoor temperature",
+    curve: "Heating curve (hourly means)",
+    curve_fit: "≈ {f} °C flow at 0 °C outside · {s} K more per K colder",
+    curve_few: "Not enough hours yet for a heating curve",
+    cycling: "Cycling",
+    starts_day: "Starts per day", cycle: "Ø cycle length", runtime_day: "Runtime per day", defrosts_day: "Defrosts per day",
+    starts_per_day: "Starts per day",
+    loading: "Loading statistics …",
+    no_data: "No statistics for this period yet. Home Assistant writes them every hour.",
+    not_found: "No heat pump found. Set up the \"Tuya Heat Pump (local)\" integration.",
+    error: "Statistics not available: {e}",
+    since_note: "Hot water, starts and defrosts only from integration 0.2.0 on.",
+    editor: { device: "Heat pump (empty = automatic)", title: "Title", period: "Period when opened" },
+  },
+};
+
+function astrings(hass) {
+  return ANALYSIS_STRINGS[langOf(hass).split("-")[0]] || ANALYSIS_STRINGS.en;
+}
+
+/** Start and end (Date) of a period, in local time. */
+function periodRange(key, now) {
+  const end = new Date(now.getTime());
+  const start = new Date(now.getTime());
+  start.setHours(0, 0, 0, 0);
+  if (key === "7d") start.setDate(start.getDate() - 6);
+  else if (key === "30d") start.setDate(start.getDate() - 29);
+  else if (key === "month") start.setDate(1);
+  else if (key === "year") start.setMonth(0, 1);
+  else if (key === "season") {
+    // heating season from 1 September
+    const year = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
+    start.setFullYear(year, 8, 1);
+  }
+  return { start: start, end: end };
+}
+
+function ratio(heat, elec) {
+  return elec >= 0.1 && isFinite(heat) ? heat / elec : NaN;
+}
+
+function rowTime(row) {
+  const s = row.start;
+  return typeof s === "number" ? (s < 1e12 ? s * 1000 : s) : new Date(s).getTime();
+}
+
+function dayKey(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Least squares line y = a + b·x; undefined with too few or too close points. */
+function fitLine(points) {
+  if (points.length < 6) return undefined;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, lo = Infinity, hi = -Infinity;
+  for (const p of points) {
+    sx += p[0]; sy += p[1]; sxx += p[0] * p[0]; sxy += p[0] * p[1];
+    if (p[0] < lo) lo = p[0];
+    if (p[0] > hi) hi = p[0];
+  }
+  const n = points.length;
+  const den = n * sxx - sx * sx;
+  if (hi - lo < 3 || !den) return undefined;
+  const b = (n * sxy - sx * sy) / den;
+  return { a: (sy - b * sx) / n, b: b, lo: lo, hi: hi };
+}
+
+/**
+ * Statistics (recorder/statistics_during_period, period hour, types change+mean)
+ * → totals, hot water split, outdoor temperature groups, heating curve, days.
+ * Groups and curve use heating hours only (no hot water in that hour).
+ */
+function analyse(stats, roles, days) {
+  const hours = {};
+  const hour = (t) => hours[t] || (hours[t] = {});
+  const total = {};
+  for (const role of Object.keys(ANALYSIS_ROLES)) {
+    const id = roles[role];
+    const rows = (id && stats && stats[id]) || [];
+    total[role] = 0;
+    for (const row of rows) {
+      const t = rowTime(row);
+      if (!isFinite(t)) continue;
+      const mean = role === "outdoor_temperature" || role === "flow_temperature";
+      const v = mean ? row.mean : row.change;
+      if (!isFinite(v) || v === null) continue;
+      hour(t)[role] = v;
+      if (!mean) total[role] += Math.max(v, 0);
+    }
+  }
+  const has = (role) => Object.keys(hours).some((t) => hours[t][role] !== undefined);
+  const elecDhw = total.electric_energy_dhw;
+  const heatDhw = total.heat_energy_dhw;
+  const a = {
+    hasData: has("electric_energy") || has("heat_energy"),
+    elec: total.electric_energy,
+    heat: total.heat_energy,
+    cop: ratio(total.heat_energy, total.electric_energy),
+    split: has("electric_energy_dhw"),
+    heatingElec: Math.max(total.electric_energy - elecDhw, 0),
+    heatingHeat: Math.max(total.heat_energy - heatDhw, 0),
+    dhwElec: elecDhw,
+    dhwHeat: heatDhw,
+    starts: total.compressor_starts,
+    runtimeH: total.compressor_runtime,
+    defrosts: total.defrosts,
+    hasCycles: has("compressor_starts"),
+    days: Math.max(days || 1, 1),
+  };
+  a.heatingCop = ratio(a.heatingHeat, a.heatingElec);
+  a.dhwCop = ratio(a.dhwHeat, a.dhwElec);
+  a.dhwShare = a.elec > 0 ? Math.round((a.dhwElec / a.elec) * 100) : NaN;
+  a.cycleMin = a.starts > 0 ? (a.runtimeH * 60) / a.starts : NaN;
+
+  // outdoor temperature groups and heating curve (hours that produced heat)
+  const bins = {};
+  const curve = [];
+  const perDay = {};
+  for (const t of Object.keys(hours).sort()) {
+    const h = hours[t];
+    const d = dayKey(Number(t));
+    const day = perDay[d] || (perDay[d] = { starts: 0, elec: 0, heat: 0 });
+    day.starts += Math.max(h.compressor_starts || 0, 0);
+    day.elec += Math.max(h.electric_energy || 0, 0);
+    day.heat += Math.max(h.heat_energy || 0, 0);
+    if (!(h.heat_energy >= MIN_HOUR_KWH) || !isFinite(h.outdoor_temperature)) continue;
+    if (h.electric_energy_dhw > 0) continue; // hot water hours: other temperatures, other COP
+    const b = Math.floor(h.outdoor_temperature / BIN_K) * BIN_K;
+    const bin = bins[b] || (bins[b] = { from: b, to: b + BIN_K, elec: 0, heat: 0, hours: 0 });
+    bin.elec += Math.max(h.electric_energy || 0, 0);
+    bin.heat += h.heat_energy;
+    bin.hours += 1;
+    if (isFinite(h.flow_temperature)) curve.push([h.outdoor_temperature, h.flow_temperature]);
+  }
+  a.bins = Object.keys(bins).map(Number).sort((x, y) => x - y).map((k) => {
+    const bin = bins[k];
+    bin.cop = ratio(bin.heat, bin.elec);
+    return bin;
+  });
+  a.curve = curve;
+  a.fit = fitLine(curve);
+  a.daily = Object.keys(perDay).sort().map((d) => ({ day: d, starts: perDay[d].starts, cop: ratio(perDay[d].heat, perDay[d].elec) }));
+  return a;
+}
+
+const ANALYSIS_STYLE = `
+  .periods { display: flex; flex-wrap: wrap; margin: -2px -3px 10px; }
+  .chip { font-size: 12px; padding: 4px 10px; margin: 2px 3px; border-radius: 12px; cursor: pointer; white-space: nowrap;
+    color: var(--secondary-text-color); background: rgba(127,127,127,0.12); }
+  .chip.on { color: var(--primary-text-color); background: rgba(244,81,30,0.18); background: color-mix(in srgb, var(--hp-heat) 18%, transparent); }
+  .section { border-top: 1px solid var(--divider-color, rgba(127,127,127,0.25)); margin-top: 10px; padding-top: 8px; }
+  .split-row { display: flex; align-items: baseline; padding: 4px 0; }
+  .split-name { flex: 0 0 38%; font-size: 14px; color: var(--primary-text-color); }
+  .split-meta { flex: 1 1 auto; font-size: 12px; color: var(--secondary-text-color); }
+  .split-cop { flex: 0 0 auto; font-size: 15px; font-weight: 500; color: var(--primary-text-color); }
+  .note { font-size: 11px; color: var(--secondary-text-color); margin-top: 6px; }
+  .bins { display: block; width: 100%; height: auto; }
+  .scatter { display: block; width: 100%; height: auto; }
+  .daily { display: block; width: 100%; height: 56px; }
+  .fit { font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
+  .stats { display: flex; flex-wrap: wrap; margin: 2px 0 6px; }
+  .stat { flex: 1 1 50%; min-width: 0; padding: 3px 0; }
+  .stat-value { font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+  .stat-label { font-size: 11px; color: var(--secondary-text-color); }
+`;
+
+class WaermequelleAnalysisCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement("waermequelle-analysis-card-editor");
+  }
+
+  static getStubConfig() {
+    return {};
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._cache = {};
+    this._signature = "";
+  }
+
+  setConfig(config) {
+    if (config === null || config === undefined) config = {};
+    if (typeof config !== "object" || Array.isArray(config)) throw new Error("Invalid configuration");
+    if (config.period !== undefined && PERIODS.indexOf(config.period) < 0) {
+      throw new Error(`'period' must be one of ${PERIODS.join(", ")}`);
+    }
+    this._config = Object.assign({}, config);
+    this._period = config.period || "month";
+    this._cache = {};
+    this._signature = "";
+    if (this._hass) this._safeUpdate();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._config) this._safeUpdate();
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  getCardSize() {
+    return 10;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
+  }
+
+  connectedCallback() {
+    this._timer = setInterval(() => {
+      if (this._hass && this._config) this._fetch(true);
+    }, 30 * 60000);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+  }
+
+  _safeUpdate() {
+    try {
+      this._update();
+    } catch (e) {
+      console.error("waermequelle-analysis-card: render failed", e);
+      this._signature = "";
+      const card = this._shell();
+      card.appendChild(el("div", "warning", `waermequelle-analysis-card: ${(e && e.message) || e}`));
+    }
+  }
+
+  _update() {
+    this._roles = discover(this._hass, this._config, ANALYSIS_ROLES).roles;
+    const entry = this._cache[this._period];
+    const sig = JSON.stringify([langOf(this._hass), this._config, this._period, entry ? entry.at : 0, entry && entry.error, this._roles]);
+    if (sig !== this._signature) {
+      this._signature = sig;
+      this._render(entry);
+    }
+    this._fetch(false);
+  }
+
+  _num(value, digits) {
+    if (!isFinite(value)) return "–";
+    try {
+      return new Intl.NumberFormat(langOf(this._hass), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+    } catch (e) {
+      return value.toFixed(digits);
+    }
+  }
+
+  _shell() {
+    const root = this.shadowRoot;
+    root.innerHTML = "";
+    const style = el("style");
+    style.textContent = STYLE + ANALYSIS_STYLE;
+    root.appendChild(style);
+    const card = el("ha-card");
+    card.style.setProperty("--hp-heat", "var(--deep-orange-color, #f4511e)");
+    card.style.setProperty("--hp-cold", "var(--blue-color, #1e88e5)");
+    card.style.setProperty("--hp-env", "var(--success-color, #43a047)");
+    card.style.setProperty("--hp-elec", "var(--warning-color, #ffa600)");
+    root.appendChild(card);
+    return card;
+  }
+
+  async _fetch(force) {
+    if (this._fetching || !this._hass || typeof this._hass.callWS !== "function" || !this._roles) return;
+    const ids = Object.keys(ANALYSIS_ROLES).map((r) => this._roles[r]).filter(Boolean);
+    if (!ids.length) return;
+    const period = this._period;
+    const entry = this._cache[period];
+    if (!force && entry && Date.now() - entry.at < 30 * 60000) return;
+    const range = periodRange(period, new Date(Date.now()));
+    this._fetching = true;
+    try {
+      const data = await this._hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: range.start.toISOString(),
+        end_time: range.end.toISOString(),
+        statistic_ids: ids,
+        period: "hour",
+        types: ["change", "mean"],
+      });
+      const days = Math.ceil((range.end - range.start) / 86400000);
+      this._cache[period] = { at: Date.now(), analysis: analyse(data || {}, this._roles, days) };
+    } catch (e) {
+      console.warn("waermequelle-analysis-card: statistics unavailable", e);
+      this._cache[period] = { at: Date.now(), error: (e && e.message) || String(e) };
+    } finally {
+      this._fetching = false;
+    }
+    this._safeUpdate();
+  }
+
+  _render(entry) {
+    const t = astrings(this._hass);
+    const card = this._shell();
+    const head = card.appendChild(el("div", "head"));
+    const title = head.appendChild(el("div", "title"));
+    title.appendChild(icon("mdi:chart-box-outline"));
+    title.appendChild(el("span", "", this._config.title || t.title));
+    if (!this._roles.electric_energy && !this._roles.heat_energy) {
+      card.appendChild(el("div", "hint-empty", t.not_found));
+      return;
+    }
+    const chips = card.appendChild(el("div", "periods"));
+    for (const p of PERIODS) {
+      const chip = chips.appendChild(el("span", p === this._period ? "chip on" : "chip", t.periods[p]));
+      chip.addEventListener("click", () => {
+        this._period = p;
+        this._safeUpdate();
+      });
+    }
+    if (!entry) {
+      card.appendChild(el("div", "hint-empty", t.loading));
+      return;
+    }
+    if (entry.error) {
+      card.appendChild(el("div", "hint-empty", fmt(t.error, { e: entry.error })));
+      return;
+    }
+    const a = entry.analysis;
+    if (!a.hasData) {
+      card.appendChild(el("div", "hint-empty", t.no_data));
+      return;
+    }
+    const tiles = card.appendChild(el("div", "tiles"));
+    tiles.appendChild(this._tile("mdi:lightning-bolt", t.electricity, this._kwh(a.elec), "kWh"));
+    tiles.appendChild(this._tile("mdi:fire", t.heat, this._kwh(a.heat), "kWh"));
+    tiles.appendChild(this._tile("mdi:gauge", t.cop, this._num(a.cop, 2)));
+
+    if (a.split) {
+      const box = card.appendChild(el("div", "section"));
+      box.appendChild(this._splitRow(t.heating, `${this._kwh(a.heatingElec)} → ${this._kwh(a.heatingHeat)} kWh`, a.heatingCop));
+      box.appendChild(this._splitRow(t.dhw, `${this._kwh(a.dhwElec)} → ${this._kwh(a.dhwHeat)} kWh · ${fmt(t.share, { p: this._num(a.dhwShare, 0) })}`, a.dhwCop));
+    }
+
+    if (a.bins.length) {
+      const box = card.appendChild(el("div", "section"));
+      box.appendChild(el("div", "label", t.by_outdoor));
+      box.appendChild(this._binsChart(a.bins));
+    }
+
+    const box = card.appendChild(el("div", "section"));
+    box.appendChild(el("div", "label", t.curve));
+    if (a.curve.length) box.appendChild(this._scatter(a.curve, a.fit));
+    box.appendChild(el("div", "fit", a.fit ? fmt(t.curve_fit, { f: this._num(a.fit.a, 0), s: this._num(-a.fit.b, 1) }) : t.curve_few));
+
+    if (a.hasCycles) {
+      const cyc = card.appendChild(el("div", "section"));
+      cyc.appendChild(el("div", "label", t.cycling));
+      const stats = cyc.appendChild(el("div", "stats"));
+      stats.appendChild(this._stat(this._num(a.starts / a.days, 1), t.starts_day));
+      stats.appendChild(this._stat(isFinite(a.cycleMin) ? `${this._num(a.cycleMin, 0)} min` : "–", t.cycle));
+      stats.appendChild(this._stat(`${this._num(a.runtimeH / a.days, 1)} h`, t.runtime_day));
+      stats.appendChild(this._stat(this._num(a.defrosts / a.days, 1), t.defrosts_day));
+      if (a.daily.length > 1) cyc.appendChild(this._dailyChart(a.daily));
+    }
+    if (!a.split || !a.hasCycles) card.appendChild(el("div", "note", t.since_note));
+  }
+
+  _kwh(value) {
+    return this._num(value, Math.abs(value) >= 100 ? 0 : 1);
+  }
+
+  _tile(iconName, label, value, unit) {
+    const tile = el("div", "tile");
+    const l = tile.appendChild(el("div", "tile-label"));
+    l.appendChild(icon(iconName));
+    l.appendChild(el("span", "", label));
+    const v = tile.appendChild(el("div", "tile-value", value));
+    if (unit) {
+      v.appendChild(el("span", "", " "));
+      v.appendChild(el("span", "tile-unit", unit));
+    }
+    return tile;
+  }
+
+  _splitRow(name, meta, cop) {
+    const row = el("div", "split-row");
+    row.appendChild(el("div", "split-name", name));
+    row.appendChild(el("div", "split-meta", meta));
+    row.appendChild(el("div", "split-cop", this._num(cop, 2)));
+    return row;
+  }
+
+  _stat(value, label) {
+    const s = el("div", "stat");
+    s.appendChild(el("div", "stat-value", value));
+    s.appendChild(el("div", "stat-label", label));
+    return s;
+  }
+
+  _binsChart(bins) {
+    const W = 468, H = 120, top = 16, bottom = 18;
+    const root = svg("svg", { class: "bins", viewBox: `0 0 ${W} ${H}` });
+    let max = 5;
+    for (const b of bins) if (b.cop > max) max = b.cop;
+    const slot = W / bins.length;
+    const bw = Math.min(40, slot * 0.7);
+    bins.forEach((b, i) => {
+      const x = i * slot + (slot - bw) / 2;
+      const h = isFinite(b.cop) ? ((H - top - bottom) * b.cop) / max : 0;
+      root.appendChild(svg("rect", { x: x, y: H - bottom - h, width: bw, height: h, rx: 3, fill: "var(--hp-env)" }));
+      root.appendChild(svg("text", { x: x + bw / 2, y: H - bottom - h - 4, "text-anchor": "middle", "font-size": 11, fill: "var(--primary-text-color)" }, this._num(b.cop, 1)));
+      root.appendChild(svg("text", { x: x + bw / 2, y: H - 4, "text-anchor": "middle", "font-size": 10, fill: "var(--secondary-text-color)" }, `${b.from}…${b.to}°`));
+    });
+    return root;
+  }
+
+  _scatter(points, fit) {
+    const W = 468, H = 150, pad = 26;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of points) {
+      x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
+    }
+    x0 = Math.floor(x0 - 1); x1 = Math.ceil(x1 + 1); y0 = Math.floor(y0 - 2); y1 = Math.ceil(y1 + 2);
+    const X = (v) => pad + ((v - x0) / (x1 - x0)) * (W - pad - 6);
+    const Y = (v) => H - pad + 6 - ((v - y0) / (y1 - y0)) * (H - pad - 6);
+    const root = svg("svg", { class: "scatter", viewBox: `0 0 ${W} ${H}` });
+    root.appendChild(svg("line", { x1: pad, y1: H - pad + 6, x2: W, y2: H - pad + 6, stroke: "var(--divider-color, rgba(127,127,127,0.25))", "vector-effect": "non-scaling-stroke" }));
+    for (const p of points) {
+      root.appendChild(svg("circle", { cx: X(p[0]).toFixed(1), cy: Y(p[1]).toFixed(1), r: 2.2, fill: "var(--hp-heat)", "fill-opacity": 0.55 }));
+    }
+    if (fit) {
+      root.appendChild(svg("line", { x1: X(fit.lo), y1: Y(fit.a + fit.b * fit.lo), x2: X(fit.hi), y2: Y(fit.a + fit.b * fit.hi),
+        stroke: "var(--primary-text-color)", "stroke-width": 1.5, "vector-effect": "non-scaling-stroke" }));
+    }
+    root.appendChild(svg("text", { x: pad, y: H - 4, "font-size": 10, fill: "var(--secondary-text-color)" }, `${x0} °C`));
+    root.appendChild(svg("text", { x: W - 2, y: H - 4, "text-anchor": "end", "font-size": 10, fill: "var(--secondary-text-color)" }, `${x1} °C`));
+    root.appendChild(svg("text", { x: 2, y: 12, "font-size": 10, fill: "var(--secondary-text-color)" }, `${y1} °C`));
+    root.appendChild(svg("text", { x: 2, y: H - pad + 4, "font-size": 10, fill: "var(--secondary-text-color)" }, `${y0} °C`));
+    return root;
+  }
+
+  _dailyChart(daily) {
+    const W = 468, H = 56;
+    const root = svg("svg", { class: "daily", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+    let max = 1;
+    for (const d of daily) if (d.starts > max) max = d.starts;
+    const slot = W / daily.length;
+    daily.forEach((d, i) => {
+      const h = ((H - 2) * d.starts) / max;
+      root.appendChild(svg("rect", { x: i * slot + slot * 0.15, y: H - h, width: slot * 0.7, height: h, rx: 2, fill: "var(--hp-elec)" }));
+    });
+    const wrap = el("div");
+    wrap.appendChild(root);
+    const ticks = wrap.appendChild(el("div", "ticks"));
+    ticks.appendChild(el("span", "", daily[0].day.slice(5)));
+    ticks.appendChild(el("span", "", daily[daily.length - 1].day.slice(5)));
+    return wrap;
+  }
+}
+
+class WaermequelleAnalysisCardEditor extends WaermequelleDashboardCardEditor {
+  _schema() {
+    const t = astrings(this._hass);
+    return [
+      { name: "device", selector: { device: { integration: PLATFORM } } },
+      { name: "title", selector: { text: {} } },
+      { name: "period", selector: { select: { mode: "dropdown", options: PERIODS.map((p) => ({ value: p, label: t.periods[p] })) } } },
+    ];
+  }
+
+  _render() {
+    if (!this._hass || !customElements.get("ha-form")) return;
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => astrings(this._hass).editor[s.name] || s.name;
+      this._form.addEventListener("value-changed", (ev) => this._onFormValue(ev.detail.value));
+      this.appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = this._schema();
+    this._form.data = Object.assign({ period: "month" }, this._config);
+  }
+
+  _onFormValue(value) {
+    const config = Object.assign({}, this._config, value);
+    for (const k of Object.keys(config)) {
+      const v = config[k];
+      if (v === "" || v === undefined || v === null) delete config[k];
+    }
+    if (config.period === "month") delete config.period;
+    this._config = config;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: config }, bubbles: true, composed: true }));
+  }
+}
+
 if (!customElements.get("waermequelle-dashboard-card")) {
   customElements.define("waermequelle-dashboard-card", WaermequelleDashboardCard);
 }
 if (!customElements.get("waermequelle-dashboard-card-editor")) {
   customElements.define("waermequelle-dashboard-card-editor", WaermequelleDashboardCardEditor);
+}
+
+if (!customElements.get("waermequelle-analysis-card")) {
+  customElements.define("waermequelle-analysis-card", WaermequelleAnalysisCard);
+}
+if (!customElements.get("waermequelle-analysis-card-editor")) {
+  customElements.define("waermequelle-analysis-card-editor", WaermequelleAnalysisCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -977,12 +1524,25 @@ if (!window.customCards.some((c) => c.type === "waermequelle-dashboard-card")) {
     documentationURL: "https://github.com/yannick80/ha-waermequelle-dashboard-card",
   });
 }
+if (!window.customCards.some((c) => c.type === "waermequelle-analysis-card")) {
+  window.customCards.push({
+    type: "waermequelle-analysis-card",
+    name: "Wärmequelle Analysis Card",
+    description: "Heat pump long-term analysis: COP per period, heating vs hot water, COP by outdoor temperature, heating curve, cycling",
+    preview: false,
+    documentationURL: "https://github.com/yannick80/ha-waermequelle-dashboard-card",
+  });
+}
 
 console.info(`%c waermequelle-dashboard-card %c ${VERSION} `, "color:#fff;background:#555;font-weight:700", "color:#555;background:#eee");
 
 // Test hook: only active when evaluated with a CommonJS-style `module` (node tests)
 if (typeof module !== "undefined" && module && module.exports) {
   module.exports = {
+    WaermequelleAnalysisCard: WaermequelleAnalysisCard,
+    analyse: analyse,
+    fitLine: fitLine,
+    periodRange: periodRange,
     WaermequelleDashboardCard: WaermequelleDashboardCard,
     WaermequelleDashboardCardEditor: WaermequelleDashboardCardEditor,
     chartPath: chartPath,

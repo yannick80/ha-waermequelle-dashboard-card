@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- New analysis card (`custom:waermequelle-analysis-card`): electricity, heat and COP for 7 days, 30 days, month, year or heating season; heating vs hot water; COP by outdoor temperature; heating curve with fitted line; compressor starts, cycle length, runtime and defrosts per day. Reads Home Assistant's long-term statistics.
+- The dashboard card uses the integration's "hot water run" sensor when it exists (integration 0.2.0).
+
 ## [0.1.3] – 2026-12-04
 
 - Energy flow: the electric power is written in the same size as the air heat and heat output values.

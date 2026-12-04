@@ -266,6 +266,18 @@ test("hot water run is recognised from the flow temperature", () => {
   assert.equal(model(mkHass({ ...HEATING, work_mode: "heat", flow_temperature: 55 }), {}).dhwActive, false);
 });
 
+test("the integration's hot water sensor wins over the card's own estimate", () => {
+  const { model } = loadCard().module.exports;
+  const hass = mkHass({ ...HEATING, flow_temperature: 52 });
+  hass.entities["binary_sensor.warmepumpe_warmwasserbereitung"] = { entity_id: "binary_sensor.warmepumpe_warmwasserbereitung",
+    device_id: "hp1", platform: "tuya_heat_pump", translation_key: "dhw_run" };
+  hass.states["binary_sensor.warmepumpe_warmwasserbereitung"] = { state: "off", attributes: {} };
+  assert.equal(model(hass, {}).dhwActive, false, "estimate would say hot water");
+  hass.states["binary_sensor.warmepumpe_warmwasserbereitung"].state = "on";
+  hass.states["sensor.warmepumpe_vorlauftemperatur"].state = "38";
+  assert.equal(model(hass, {}).dhwActive, true);
+});
+
 test("standby, off, fault, unavailable, cooling", () => {
   const { model } = loadCard().module.exports;
   let m = model(mkHass(STANDBY), {});
