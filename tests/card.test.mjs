@@ -511,7 +511,7 @@ for (const compact of [false, true]) {
     // every label inside the box and clear of the symbols, the unit and each other
     const boxes = [];
     for (const [key, l] of Object.entries(L.labels)) {
-      const sample = SAMPLES[key];
+      const sample = compact && key === "env" ? "12,5 kW" : SAMPLES[key];
       assert.ok(sample, `sample text for ${key}`);
       const b = textBox(l, sample);
       assert.ok(b.x0 >= 0 && b.x1 <= L.W, `${key} inside the width (${b.x0.toFixed(0)}–${b.x1.toFixed(0)} of ${L.W})`);
@@ -525,13 +525,7 @@ for (const compact of [false, true]) {
       for (const [other, ob] of boxes) assert.ok(!overlaps(b, ob), `${key} overlaps ${other}`);
       boxes.push([key, b]);
     }
-    if (compact) {
-      // no room next to the short pipes on the phone; the tiles show both values
-      assert.equal(L.labels.heat, undefined);
-      assert.equal(L.labels.env, undefined);
-      assert.equal(L.labels.heat_dhw, undefined);
-    } else {
-      assert.ok(L.labels.heat && L.labels.env);
-    }
+    // the kW values belong into the schematic in both widths
+    for (const key of ["env", "elec", "heat", "heat_dhw"]) assert.ok(L.labels[key], `${key} label`);
   });
 }
