@@ -16,5 +16,5 @@ shot() { # <output> <width,height> <query>
     "http://127.0.0.1:$PORT/docs/preview.html?$3" 2>/dev/null
 }
 
-shot docs/preview.png    1064,1290 "lang=en"
-shot docs/preview-de.png 1064,1290 "lang=de"
+shot docs/preview.png    1064,1880 "lang=en"
+shot docs/preview-de.png 1064,1880 "lang=de"

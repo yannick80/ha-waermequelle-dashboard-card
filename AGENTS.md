@@ -54,8 +54,12 @@ README.md, CHANGELOG.md, LICENSE
   variants are always rendered; without container queries the wide one shows.
 - History: `history/history_during_period` for the heating power from local
   midnight, at most every 5 minutes; errors only logged.
-- All logic (`discover`, `model`, `chartPoints`, `chartPath`, `scalePct`) is
-  DOM-free and exported through the test hook.
+- All logic (`discover`, `model`, `flowLayout`, `chartPoints`, `chartPath`,
+  `scalePct`) is DOM-free and exported through the test hook.
+- The flow schematic is drawn only from `flowLayout()`: pipes end exactly at
+  the symbol edges, labels must not overlap symbols, the unit or each other
+  (checked with worst-case texts in the tests). Change geometry there, never
+  in `_flow`.
 - No silent empty card: without a heat pump the card shows a hint.
 - Editor: load `ha-form` via `loadCardHelpers()` before use; device selector
   filtered to the integration; it drops empty values and the defaults
@@ -69,5 +73,5 @@ ELECTRON_RUN_AS_NODE=1 "/Applications/Visual Studio Code.app/Contents/MacOS/Code
 ```
 
 Visual check: `docs/preview.html` with mocked `ha-card`/`ha-icon`, light and
-dark, section and phone width, clock fixed to 9:40 (launch entry
+dark, section, phone (380 px) and narrow (340 px) width, clock fixed to 9:40 (launch entry
 `waermequelle-preview`, port 8779). Images: `sh docs/render-previews.sh`.

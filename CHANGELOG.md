@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Energy flow: the pipes to heating and hot water now run as an S-curve and end in the symbols instead of next to them; on narrow cards (phone) the kW texts no longer sit on the pipes (the tiles show those values) and the air pipe is longer. During a hot water run the heat output is written at the hot water pipe.
+
 ## [0.1.0] – 2026-12-04
 
 - First version: heat output, power and COP tiles, energy flow (air + electricity → heating / hot water), where the heat comes from, flow and hot water bars with setpoints, today's energy and COP, heating power since midnight, mode and fault hints. Zero config with the Tuya Heat Pump (local) integration; `entities:` overrides for other heat pumps.

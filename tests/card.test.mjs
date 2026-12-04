@@ -479,3 +479,59 @@ test("editor offers the integration's devices and drops defaults", () => {
   assert.equal(ev.type, "config-changed");
   assert.deepEqual(JSON.parse(JSON.stringify(ev.detail.config)), { device: "hp1", show_chart: false });
 });
+
+// ------------------------------------------------------------ flow geometry
+
+// rough text box: 0.58 em per character, cap height 0.75 em above the baseline
+function textBox(l, s) {
+  const w = s.length * (l.size || 12) * 0.58;
+  const x0 = l.anchor === "start" ? l.x : l.anchor === "end" ? l.x - w : l.x - w / 2;
+  return { x0, x1: x0 + w, y0: l.y - (l.size || 12) * 0.75, y1: l.y + 2 };
+}
+const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const circleBox = (cx, cy, r) => ({ x0: cx - r, x1: cx + r, y0: cy - r, y1: cy + r });
+
+// longest texts that appear in the schematic
+const SAMPLES = { env: "Umwelt 12,5 kW", elec: "12,50 kW", heat: "12,5 kW", heat_dhw: "12,5 kW",
+  outdoor_name: "Außen", outdoor_temp: "-15 °C", unit: "120 Hz", heating_name: "Heizung",
+  heating_temp: "55° → 50°", dhw_name: "Warmwasser", dhw_temp: "65 °C" };
+
+for (const compact of [false, true]) {
+  test(`flow layout (${compact ? "phone" : "section"}): pipes end at the symbols, texts do not collide`, () => {
+    const { flowLayout } = loadCard().module.exports;
+    const L = flowLayout(compact);
+    // pipes start/end exactly at the edges of what they connect
+    assert.equal(L.envPipe.x0, L.outdoor.cx + L.outdoor.r);
+    assert.equal(L.envPipe.x1, L.unit.x);
+    assert.equal(L.heatingPipe.x1, L.heating.cx - L.heating.r);
+    assert.equal(L.heatingPipe.y1, L.heating.cy);
+    assert.equal(L.dhwPipe.x1, L.dhw.cx - L.dhw.r);
+    assert.equal(L.dhwPipe.y1, L.dhw.cy);
+    assert.ok(L.heatingPipe.x1 - (L.unit.x + L.unit.w) >= 30, "outgoing pipes need room");
+    // every label inside the box and clear of the symbols, the unit and each other
+    const boxes = [];
+    for (const [key, l] of Object.entries(L.labels)) {
+      const sample = SAMPLES[key];
+      assert.ok(sample, `sample text for ${key}`);
+      const b = textBox(l, sample);
+      assert.ok(b.x0 >= 0 && b.x1 <= L.W, `${key} inside the width (${b.x0.toFixed(0)}–${b.x1.toFixed(0)} of ${L.W})`);
+      const solids = [["unit", { x0: L.unit.x, x1: L.unit.x + L.unit.w, y0: L.unit.y, y1: L.unit.y + L.unit.h }],
+        ["heating", circleBox(L.heating.cx, L.heating.cy, L.heating.r)], ["dhw", circleBox(L.dhw.cx, L.dhw.cy, L.dhw.r)],
+        ["outdoor", circleBox(L.outdoor.cx, L.outdoor.cy, L.outdoor.r)]];
+      for (const [name, s] of solids) {
+        if (key === "unit" && name === "unit") continue; // the frequency sits inside the unit
+        assert.ok(!overlaps(b, s), `${key} overlaps ${name}`);
+      }
+      for (const [other, ob] of boxes) assert.ok(!overlaps(b, ob), `${key} overlaps ${other}`);
+      boxes.push([key, b]);
+    }
+    if (compact) {
+      // no room next to the short pipes on the phone; the tiles show both values
+      assert.equal(L.labels.heat, undefined);
+      assert.equal(L.labels.env, undefined);
+      assert.equal(L.labels.heat_dhw, undefined);
+    } else {
+      assert.ok(L.labels.heat && L.labels.env);
+    }
+  });
+}

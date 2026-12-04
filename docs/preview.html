@@ -15,6 +15,7 @@
   .theme waermequelle-dashboard-card { display: block; margin-bottom: 16px; }
   .wide { width: 500px; }
   .phone { width: 340px; }
+  .phone380 { width: 380px; }
   .light {
     background: #f2f2f2; --card-background-color: #fff; --ha-card-border-color: #e0e0e0;
     --primary-text-color: #212121; --secondary-text-color: #727272; --divider-color: #e0e0e0;
@@ -110,14 +111,14 @@
   Date.now = () => today.getTime();
 
   const LABELS = {
-    de: [["Hell · Sektion · heizt", "Hell · Handy · Pause"], ["Dunkel · Sektion · heizt", "Dunkel · Handy · Pause"]],
-    en: [["Light · section · heating", "Light · phone · pause"], ["Dark · section · heating", "Dark · phone · pause"]],
+    de: [["Hell · Sektion · heizt", "Hell · Handy · heizt", "Hell · schmal · Pause"], ["Dunkel · Sektion · heizt", "Dunkel · Handy · heizt", "Dunkel · schmal · Pause"]],
+    en: [["Light · section · heating", "Light · phone · heating", "Light · narrow · pause"], ["Dark · section · heating", "Dark · phone · heating", "Dark · narrow · pause"]],
   }[lang];
   ["light", "dark"].forEach((theme, ti) => {
     const col = document.createElement("div");
     col.className = `theme ${theme}`;
     document.body.appendChild(col);
-    [[HEATING, "wide"], [PAUSE, "phone"]].forEach(([h, width], i) => {
+    [[HEATING, "wide"], [HEATING, "phone380"], [PAUSE, "phone"]].forEach(([h, width], i) => {
       const head = document.createElement("h3");
       head.textContent = LABELS[ti][i];
       const card = document.createElement("waermequelle-dashboard-card");
