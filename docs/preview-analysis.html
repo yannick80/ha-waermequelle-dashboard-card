@@ -1,0 +1,105 @@
+<!doctype html>
+<!-- Renders the analysis card preview images: the real card from dist/ with mocked
+     ha-card / ha-icon and a mocked hass object. Not Home Assistant itself.
+
+     Parameters:  ?lang=en|de
+
+     Regenerate the images from the repo root:  sh docs/render-previews.sh -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font-family: Roboto, -apple-system, "Segoe UI", sans-serif; display: flex; }
+  .theme { flex: none; padding: 16px; }
+  .theme h3 { margin: 0 4px 8px; font-size: 13px; font-weight: 400; color: var(--secondary-text-color); }
+  .theme waermequelle-analysis-card { display: block; margin-bottom: 16px; }
+  .wide { width: 500px; }
+  .phone { width: 340px; }
+  .phone380 { width: 380px; }
+  .light {
+    background: #f2f2f2; --card-background-color: #fff; --ha-card-border-color: #e0e0e0;
+    --primary-text-color: #212121; --secondary-text-color: #727272; --divider-color: #e0e0e0;
+  }
+  .dark {
+    background: #111; --card-background-color: #1c1c1c; --ha-card-border-color: #2c2c2c;
+    --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --divider-color: #2c2c2c;
+  }
+  .theme { --success-color: #43a047; --warning-color: #ffa600; --error-color: #db4437; }
+</style>
+</head>
+<body>
+<script type="module">
+  import * as mdi from "https://cdn.jsdelivr.net/npm/@mdi/js@7.4.47/mdi.js";
+  const toKey = (name) => "mdi" + name.replace("mdi:", "").split("-").map((p) => p[0].toUpperCase() + p.slice(1)).join("");
+
+  customElements.define("ha-card", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML =
+        `<style>:host{display:block;background:var(--card-background-color);border:1px solid var(--ha-card-border-color);border-radius:12px}</style><slot></slot>`;
+    }
+  });
+  customElements.define("ha-icon", class extends HTMLElement {
+    static get observedAttributes() { return ["icon"]; }
+    attributeChangedCallback() {
+      this.style.display = "inline-flex";
+      const s = "var(--mdc-icon-size, 24px)";
+      this.innerHTML = `<svg viewBox="0 0 24 24" style="width:${s};height:${s};display:block;fill:currentColor"><path d="${mdi[toKey(this.getAttribute("icon"))] || ""}"/></svg>`;
+    }
+  });
+
+  await import("../dist/waermequelle-dashboard-card.js");
+
+  const lang = new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en";
+  const KEYS = ["electric_energy", "heat_energy", "electric_energy_dhw", "heat_energy_dhw", "compressor_starts",
+    "compressor_runtime", "defrosts", "outdoor_temperature", "flow_temperature"];
+  const id = (k) => `sensor.heat_pump_${k}`;
+
+  // a plausible December: outdoor temperature with a daily swing, heating curve 40 − 0.55·T,
+  // COP falling with colder weather, hot water twice a day, a few defrosts around 0–5 °C
+  function statistics(startIso, endIso) {
+    const out = Object.fromEntries(KEYS.map((k) => [id(k), []]));
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    for (let t = new Date(startIso).getTime(); t < new Date(endIso).getTime(); t += 3600e3) {
+      const h = new Date(t).getHours();
+      const day = Math.floor(t / 86400e3);
+      const outdoor = 3 + 4 * Math.sin(day / 3) - 3 * Math.cos((h / 24) * 2 * Math.PI) + (rnd() - 0.5) * 2;
+      const dhw = h === 6 || h === 18;
+      const heat = Math.max(0.4, (dhw ? 5.5 : 0.35 * (17 - outdoor)) + (rnd() - 0.5) * 0.4);
+      const cop = dhw ? 2.6 + (rnd() - 0.5) * 0.3 : 3.1 + 0.11 * outdoor + (rnd() - 0.5) * 0.3;
+      const elec = heat / cop;
+      const row = (k, v) => out[id(k)].push(k.endsWith("temperature") ? { start: t, mean: v } : { start: t, change: v });
+      row("electric_energy", elec); row("heat_energy", heat);
+      row("electric_energy_dhw", dhw ? elec : 0); row("heat_energy_dhw", dhw ? heat : 0);
+      row("compressor_starts", rnd() < 0.35 ? 1 : 0); row("compressor_runtime", Math.min(1, heat / 5));
+      row("defrosts", outdoor > -1 && outdoor < 5 && rnd() < 0.18 ? 1 : 0);
+      row("outdoor_temperature", outdoor);
+      row("flow_temperature", dhw ? 50 : 40 - 0.55 * outdoor + (rnd() - 0.5) * 1.5);
+    }
+    return out;
+  }
+
+  const hass = { locale: { language: lang }, language: lang, devices: { hp: { name: "Heat pump" } }, entities: {}, states: {},
+    callWS: async (msg) => statistics(msg.start_time, msg.end_time) };
+  for (const k of KEYS) hass.entities[id(k)] = { entity_id: id(k), device_id: "hp", platform: "tuya_heat_pump", translation_key: k };
+
+  const today = new Date(); today.setMonth(11, 20); today.setHours(18, 0, 0, 0);
+  Date.now = () => today.getTime();
+
+  const LABELS = { de: ["Hell · Sektion · Monat", "Dunkel · Handy · Heizperiode"], en: ["Light · section · month", "Dark · phone · heating season"] }[lang];
+  [["light", "wide", "month"], ["dark", "phone380", "season"]].forEach(([theme, width, period], i) => {
+    const col = document.createElement("div");
+    col.className = `theme ${theme}`;
+    document.body.appendChild(col);
+    const head = document.createElement("h3");
+    head.textContent = LABELS[i];
+    const card = document.createElement("waermequelle-analysis-card");
+    card.className = width;
+    col.append(head, card);
+    card.setConfig({ period });
+    card.hass = hass;
+  });
+</script>
+</body>
+</html>

@@ -25,7 +25,26 @@ entities:                # other heat pumps: role → entity
 
 Roles: `power_switch, work_mode, performance_mode, dhw_setpoint, heating_setpoint, cooling_setpoint, fault, flow_temperature, return_temperature, outdoor_temperature, dhw_temperature, heating_power, power_consumption, cop, compressor_frequency, compressor_current, water_flow, electric_energy_today, heat_energy_today, cop_today`.
 
-Whether hot water is being heated is estimated: in a hot water mode, a flow at least the tank temperature and more than 4 K above the heating setpoint counts as a hot water run.
+Whether hot water is being heated is estimated (with the integration from 0.2.0 on its `binary_sensor` "hot water run" is used, same rule): in a hot water mode, a flow at least the tank temperature and more than 4 K above the heating setpoint counts as a hot water run.
+
+## Analysis card
+
+A second card in the same file for the long term: `type: custom:waermequelle-analysis-card`.
+
+![Analysis card: totals, heating vs hot water, COP by outdoor temperature, heating curve, cycling](docs/analysis.png)
+
+- **Periods:** 7 days, 30 days, month, year, heating season (from 1 September) – tap to switch.
+- **Electricity, heat and COP** of the period, and **heating vs hot water** with a COP each and the hot water share of the electricity.
+- **COP by outdoor temperature** in 3 K groups – how the heat pump copes with the winter, comparable with the data sheet.
+- **Heating curve:** flow over outdoor temperature (hourly means of heating hours) with a fitted line, e.g. "≈ 40 °C flow at 0 °C outside · 0.5 K more per K colder". A flatter or lower curve saves energy (rule of thumb: 2–3 % per K less flow).
+- **Cycling:** starts and runtime per day, average cycle length, defrosts per day, starts per day as bars.
+
+Data come from Home Assistant's long-term statistics (hourly, kept for good), so the card works for any period since the integration was set up. Hot water split, starts and defrosts need the integration from 0.2.0 on; before that the card shows a note.
+
+```yaml
+type: custom:waermequelle-analysis-card
+period: season   # optional: 7d, 30d, month (default), year, season
+```
 
 ## Development
 

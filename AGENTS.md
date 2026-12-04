@@ -23,11 +23,12 @@ project of the ha-house-* cards; same rules.
 ## Project structure
 
 ```
-dist/waermequelle-dashboard-card.js  the card (single file, no build step, no deps)
-tests/card.test.mjs                  node tests (vm + minimal DOM stub)
+dist/waermequelle-dashboard-card.js  both cards (dashboard + analysis; single file, no build step, no deps)
+tests/card.test.mjs                  node tests of the dashboard card (vm + minimal DOM stub)
+tests/analysis.test.mjs              node tests of the analysis card (fixed clock, stub callWS)
 hacs.json                            HACS metadata (filename, min. HA version)
 .github/workflows/                   validate.yml (HACS, syntax, tests), release.yml
-docs/                                preview.html + render-previews.sh -> README images
+docs/                                preview.html, preview-analysis.html + render-previews.sh -> README images
 README.md, CHANGELOG.md, LICENSE
 ```
 
@@ -61,6 +62,14 @@ README.md, CHANGELOG.md, LICENSE
   (checked with worst-case texts in the tests). Both widths show the air,
   electricity and heat kW values. Change geometry there, never in `_flow`.
 - No silent empty card: without a heat pump the card shows a hint.
+- Analysis card: statistics only via `recorder/statistics_during_period` (period hour,
+  types change + mean), once per period and at most every 30 minutes; logic in the
+  DOM-free `analyse`, `periodRange`, `fitLine`. Outdoor groups and heating curve use
+  heating hours only (hours with hot water electricity are left out). Energies from
+  100 kWh on without decimals so the tiles fit on a phone. Charts with text keep their
+  aspect ratio (no `preserveAspectRatio="none"`).
+- The dashboard card prefers the integration's `dhw_run` binary sensor over its own
+  estimate; both use the same rule.
 - Editor: load `ha-form` via `loadCardHelpers()` before use; device selector
   filtered to the integration; it drops empty values and the defaults
   `show_flow: true` / `show_chart: true`.
