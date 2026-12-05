@@ -419,6 +419,39 @@ function icon(name, cls) {
   return i;
 }
 
+// Every update rebuilds the card's content. Keep the old height until the new content
+// has settled: new ha-icons are empty until their icon is loaded, and without the hold
+// the card shrinks for a moment and the dashboard below it jumps while scrolled.
+function holdHeight(card) {
+  const h = card.getBoundingClientRect ? card.getBoundingClientRect().height : 0;
+  if (!h) return;
+  card.style.minHeight = `${h}px`;
+  clearTimeout(card._hpRelease);
+  card._hpRelease = setTimeout(() => {
+    card.style.minHeight = "";
+  }, 1000);
+}
+
+// The style and the ha-card stay; only the content inside is replaced.
+function cardShell(host, css, vars) {
+  const root = host.shadowRoot;
+  let card = host._card;
+  if (!card || card.parentNode !== root) {
+    root.innerHTML = "";
+    const style = el("style");
+    style.textContent = css;
+    root.appendChild(style);
+    card = el("ha-card");
+    for (const k of Object.keys(vars)) card.style.setProperty(k, vars[k]);
+    root.appendChild(card);
+    host._card = card;
+  } else {
+    holdHeight(card);
+  }
+  card.textContent = "";
+  return card;
+}
+
 function svg(tag, attrs, text) {
   const e = document.createElementNS(SVG_NS, tag);
   for (const k of Object.keys(attrs || {})) e.setAttribute(k, String(attrs[k]));
@@ -428,7 +461,8 @@ function svg(tag, attrs, text) {
 
 const STYLE = `
   :host { display: block; }
-  ha-card { padding: 14px 16px 12px; overflow: hidden; container-type: inline-size; }
+  ha-card { padding: 14px 16px 12px; overflow: hidden; container-type: inline-size; box-sizing: border-box; }
+  ha-icon { display: inline-flex; flex: none; width: var(--mdc-icon-size, 24px); height: var(--mdc-icon-size, 24px); }
   .warning { color: var(--error-color, #db4437); }
   .hint-empty { color: var(--secondary-text-color); font-size: 14px; line-height: 1.5; }
   .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
@@ -606,13 +640,7 @@ class WaermequelleDashboardCard extends HTMLElement {
   }
 
   _shell() {
-    const root = this.shadowRoot;
-    root.innerHTML = "";
-    const style = el("style");
-    style.textContent = STYLE;
-    root.appendChild(style);
-    const card = el("ha-card");
-    const vars = {
+    return cardShell(this, STYLE, {
       "--hp-good": "var(--success-color, #43a047)",
       "--hp-warn": "var(--warning-color, #ffa600)",
       "--hp-bad": "var(--error-color, #db4437)",
@@ -620,10 +648,7 @@ class WaermequelleDashboardCard extends HTMLElement {
       "--hp-cold": "var(--blue-color, #1e88e5)",
       "--hp-env": "var(--success-color, #43a047)",
       "--hp-elec": "var(--warning-color, #ffa600)",
-    };
-    for (const k of Object.keys(vars)) card.style.setProperty(k, vars[k]);
-    root.appendChild(card);
-    return card;
+    });
   }
 
   _showMessage(text, cls) {
@@ -1262,18 +1287,12 @@ class WaermequelleAnalysisCard extends HTMLElement {
   }
 
   _shell() {
-    const root = this.shadowRoot;
-    root.innerHTML = "";
-    const style = el("style");
-    style.textContent = STYLE + ANALYSIS_STYLE;
-    root.appendChild(style);
-    const card = el("ha-card");
-    card.style.setProperty("--hp-heat", "var(--deep-orange-color, #f4511e)");
-    card.style.setProperty("--hp-cold", "var(--blue-color, #1e88e5)");
-    card.style.setProperty("--hp-env", "var(--success-color, #43a047)");
-    card.style.setProperty("--hp-elec", "var(--warning-color, #ffa600)");
-    root.appendChild(card);
-    return card;
+    return cardShell(this, STYLE + ANALYSIS_STYLE, {
+      "--hp-heat": "var(--deep-orange-color, #f4511e)",
+      "--hp-cold": "var(--blue-color, #1e88e5)",
+      "--hp-env": "var(--success-color, #43a047)",
+      "--hp-elec": "var(--warning-color, #ffa600)",
+    });
   }
 
   async _fetch(force) {
