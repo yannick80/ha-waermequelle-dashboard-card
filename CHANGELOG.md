@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] – 2026-12-05
+
 - Dashboard no longer jumps while scrolled: updates keep the card and its height instead of rebuilding it, and icons have their size before Home Assistant has loaded them (both cards).
 
 ## [0.2.0] – 2026-12-04
