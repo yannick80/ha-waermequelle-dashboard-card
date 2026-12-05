@@ -20,7 +20,7 @@ class FakeEl {
   getAttribute(k) { return this.attributes[k]; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   click() { (this.listeners.click || []).forEach((fn) => fn({})); }
-  appendChild(c) { this.children.push(c); return c; }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
   matches(sel) {
     if (sel.startsWith(".")) return sel.slice(1).split(".").every((c) => this.className.split(" ").includes(c));
     return this.tagName === sel.toUpperCase();

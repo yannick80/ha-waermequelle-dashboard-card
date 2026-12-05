@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Dashboard no longer jumps while scrolled: updates keep the card and its height instead of rebuilding it, and icons have their size before Home Assistant has loaded them (both cards).
+
 ## [0.2.0] – 2026-12-04
 
 - New analysis card (`custom:waermequelle-analysis-card`): electricity, heat and COP for 7 days, 30 days, month, year or heating season; heating vs hot water; COP by outdoor temperature; heating curve with fitted line; compressor starts, cycle length, runtime and defrosts per day. Reads Home Assistant's long-term statistics.

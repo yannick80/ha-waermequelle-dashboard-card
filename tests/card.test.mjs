@@ -26,7 +26,7 @@ class FakeEl {
   getAttribute(k) { return this.attributes[k]; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   click() { (this.listeners.click || []).forEach((fn) => fn({})); }
-  appendChild(c) { this.children.push(c); return c; }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
   matches(sel) {
     if (sel.startsWith(".")) return sel.slice(1).split(".").every((c) => this.className.split(" ").includes(c));
     return this.tagName === sel.toUpperCase();
@@ -544,3 +544,25 @@ for (const compact of [false, true]) {
     assert.equal(sizes.size, 1, `kW labels in one font size, got ${[...sizes].join(", ")}`);
   });
 }
+
+test("updates keep the ha-card and hold its height until the new content has settled", () => {
+  const timers = [];
+  const ctx = makeContext({ module: { exports: {} }, setTimeout: (fn) => timers.push(fn), clearTimeout: () => {} });
+  vm.runInContext(SOURCE, ctx, { filename: "waermequelle-dashboard-card.js" });
+  const v = render(ctx, {}, mkHass(HEATING));
+  const card = v.root.querySelector("ha-card");
+  card.getBoundingClientRect = () => ({ height: 512.5 });
+  v.card.hass = mkHass({ ...HEATING, power_consumption: 1987 });
+  assert.equal(v.root.querySelector("ha-card"), card, "same ha-card, not a new one");
+  assert.equal(v.root.querySelectorAll("style").length, 1);
+  assert.match(card.textContent, /1[.,]?987/, "new value rendered");
+  assert.equal(card.style.minHeight, "512.5px", "old height held while new icons load");
+  timers.forEach((fn) => fn());
+  assert.equal(card.style.minHeight, "", "released afterwards");
+});
+
+test("icons take their size before Home Assistant has loaded them; both cards share the shell", () => {
+  assert.match(SOURCE, /ha-icon \{[^}]*width: var\(--mdc-icon-size, 24px\); height: var\(--mdc-icon-size, 24px\)/);
+  assert.equal((SOURCE.match(/return cardShell\(this, /g) || []).length, 2);
+  assert.ok(!/root\.innerHTML = ""[\s\S]*root\.innerHTML = ""/.test(SOURCE), "only the shell clears the shadow root");
+});
