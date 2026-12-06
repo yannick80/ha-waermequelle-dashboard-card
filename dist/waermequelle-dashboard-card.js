@@ -15,7 +15,7 @@
 (function () {
 "use strict";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const PLATFORM = "tuya_heat_pump";
 
 // role -> translation_key of the integration's entity
