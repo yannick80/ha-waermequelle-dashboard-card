@@ -41,6 +41,7 @@ const ROLES = {
   electric_energy_today: "electric_energy_today",
   heat_energy_today: "heat_energy_today",
   cop_today: "cop_today",
+  compressor_starts_today: "compressor_starts_today",
 };
 const ROLE_DOMAIN = {
   power_switch: "switch", work_mode: "select", performance_mode: "select",
@@ -88,6 +89,7 @@ const STRINGS = {
     electricity: "Strom",
     heat: "Wärme",
     cop_day: "Arbeitszahl",
+    starts_day: "Starts",
     hours: "Uhr",
     no_fault: "Keine Störung",
     fault: "Störung: {c}",
@@ -139,6 +141,7 @@ const STRINGS = {
     electricity: "Electricity",
     heat: "Heat",
     cop_day: "COP",
+    starts_day: "Starts",
     hours: "h",
     no_fault: "No fault",
     fault: "Fault: {c}",
@@ -511,7 +514,8 @@ const STYLE = `
   .val { flex: 0 0 74px; text-align: right; font-size: 13px; color: var(--primary-text-color); white-space: nowrap; }
   .today { border-top: 1px solid var(--divider-color, rgba(127,127,127,0.25)); margin-top: 8px; padding-top: 8px; }
   .today-grid { display: flex; margin: 2px 0 6px; }
-  .today-cell { flex: 1 1 0; min-width: 0; cursor: pointer; }
+  .today-cell { flex: 1 1 0; min-width: 0; padding-right: 6px; cursor: pointer; }
+  .today-cell.count { flex: 0 0 auto; padding-right: 0; }
   .today-value { font-size: 17px; font-weight: 500; color: var(--primary-text-color); white-space: nowrap; }
   .today-label { font-size: 11px; color: var(--secondary-text-color); }
   .chart { display: block; width: 100%; height: 52px; cursor: pointer; }
@@ -522,6 +526,7 @@ const STYLE = `
   .hint.ok ha-icon { color: var(--hp-good); }
   .hint.bad { color: var(--hp-bad); }
   @container (max-width: 400px) {
+    .today-value { font-size: 15px; }
     .flow.wide { display: none; }
     .flow.compact { display: block; }
     .row-meta.long { display: none; }
@@ -737,6 +742,8 @@ class WaermequelleDashboardCard extends HTMLElement {
       grid.appendChild(this._todayCell(`${this._num(v.electric_energy_today, 1)} kWh`, t.electricity, r.electric_energy_today));
       grid.appendChild(this._todayCell(`${this._num(v.heat_energy_today, 1)} kWh`, t.heat, r.heat_energy_today));
       grid.appendChild(this._todayCell(this._num(m.copToday, 2), t.cop_day, r.cop_today));
+      // compressor starts: integration 0.2.0+
+      if (r.compressor_starts_today) grid.appendChild(this._todayCell(this._num(v.compressor_starts_today, 0), t.starts_day, r.compressor_starts_today, "count"));
       if (this._config.show_chart !== false && r.heating_power) today.appendChild(this._chart(m, t));
     }
 
@@ -787,8 +794,8 @@ class WaermequelleDashboardCard extends HTMLElement {
     return row;
   }
 
-  _todayCell(value, label, entity) {
-    const cell = el("div", "today-cell");
+  _todayCell(value, label, entity, cls) {
+    const cell = el("div", cls ? `today-cell ${cls}` : "today-cell");
     cell.appendChild(el("div", "today-value", value));
     cell.appendChild(el("div", "today-label", label));
     cell.addEventListener("click", () => this._moreInfo(entity));

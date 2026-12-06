@@ -1,6 +1,6 @@
 # Wärmequelle Dashboard Card
 
-A Home Assistant dashboard card for a heat pump: heat output, power, COP, where the heat comes from, flow and hot water temperatures and today's energy at a glance. Works without configuration with the [Tuya Heat Pump (local)](https://github.com/yannick80/ha-tuya-heat-pump) integration.
+A Home Assistant dashboard card for a heat pump: heat output, power, COP, where the heat comes from, flow and hot water temperatures and today's energy and compressor starts at a glance. Works without configuration with the [Tuya Heat Pump (local)](https://github.com/yannick80/ha-tuya-heat-pump) integration.
 
 ![Preview](docs/preview.png)
 
@@ -23,7 +23,7 @@ entities:                # other heat pumps: role → entity
   heating_power: sensor.my_heat_output
 ```
 
-Roles: `power_switch, work_mode, performance_mode, dhw_setpoint, heating_setpoint, cooling_setpoint, fault, flow_temperature, return_temperature, outdoor_temperature, dhw_temperature, heating_power, power_consumption, cop, compressor_frequency, compressor_current, water_flow, electric_energy_today, heat_energy_today, cop_today`.
+Roles: `power_switch, work_mode, performance_mode, dhw_setpoint, heating_setpoint, cooling_setpoint, fault, flow_temperature, return_temperature, outdoor_temperature, dhw_temperature, heating_power, power_consumption, cop, compressor_frequency, compressor_current, water_flow, electric_energy_today, heat_energy_today, cop_today, compressor_starts_today, dhw_run`.
 
 Whether hot water is being heated is estimated (with the integration from 0.2.0 on its `binary_sensor` "hot water run" is used, same rule): in a hot water mode, a flow at least the tank temperature and more than 4 K above the heating setpoint counts as a hot water run.
 

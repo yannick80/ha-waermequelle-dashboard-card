@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- "Today" shows the compressor starts as fourth value next to electricity, heat and COP (integration 0.2.0+; without the sensor the card keeps three values). Slightly smaller today values on phones so four fit.
+
 ## [0.2.1] – 2026-12-05
 
 - Dashboard no longer jumps while scrolled: updates keep the card and its height instead of rebuilding it, and icons have their size before Home Assistant has loaded them (both cards).
