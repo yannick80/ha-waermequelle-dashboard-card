@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- "Today": the hot water runs in brackets after the compressor starts, e.g. "12 (3)" labelled "Starts (HW)" (needs integration 0.4.0; without its sensor only the starts).
+
 ## [0.3.0] – 2026-12-06
 
 - "Today" shows the compressor starts as fourth value next to electricity, heat and COP (integration 0.2.0+; without the sensor the card keeps three values). Slightly smaller today values on phones so four fit.

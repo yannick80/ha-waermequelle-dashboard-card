@@ -42,6 +42,7 @@ const ROLES = {
   heat_energy_today: "heat_energy_today",
   cop_today: "cop_today",
   compressor_starts_today: "compressor_starts_today",
+  dhw_runs_today: "dhw_runs_today",
 };
 const ROLE_DOMAIN = {
   power_switch: "switch", work_mode: "select", performance_mode: "select",
@@ -90,6 +91,7 @@ const STRINGS = {
     heat: "Wärme",
     cop_day: "Arbeitszahl",
     starts_day: "Starts",
+    starts_dhw_day: "Starts (WW)",
     hours: "Uhr",
     no_fault: "Keine Störung",
     fault: "Störung: {c}",
@@ -142,6 +144,7 @@ const STRINGS = {
     heat: "Heat",
     cop_day: "COP",
     starts_day: "Starts",
+    starts_dhw_day: "Starts (HW)",
     hours: "h",
     no_fault: "No fault",
     fault: "Fault: {c}",
@@ -742,8 +745,12 @@ class WaermequelleDashboardCard extends HTMLElement {
       grid.appendChild(this._todayCell(`${this._num(v.electric_energy_today, 1)} kWh`, t.electricity, r.electric_energy_today));
       grid.appendChild(this._todayCell(`${this._num(v.heat_energy_today, 1)} kWh`, t.heat, r.heat_energy_today));
       grid.appendChild(this._todayCell(this._num(m.copToday, 2), t.cop_day, r.cop_today));
-      // compressor starts: integration 0.2.0+
-      if (r.compressor_starts_today) grid.appendChild(this._todayCell(this._num(v.compressor_starts_today, 0), t.starts_day, r.compressor_starts_today, "count"));
+      // compressor starts: integration 0.2.0+; in brackets the hot water runs: integration 0.4.0+
+      if (r.compressor_starts_today) {
+        const dhwRuns = r.dhw_runs_today && isFinite(v.dhw_runs_today) ? ` (${this._num(v.dhw_runs_today, 0)})` : "";
+        grid.appendChild(this._todayCell(this._num(v.compressor_starts_today, 0) + dhwRuns,
+          dhwRuns ? t.starts_dhw_day : t.starts_day, r.compressor_starts_today, "count"));
+      }
       if (this._config.show_chart !== false && r.heating_power) today.appendChild(this._chart(m, t));
     }
 
