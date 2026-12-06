@@ -100,6 +100,7 @@ const ENTITIES = {
   electric_energy_today: ["sensor.warmepumpe_strom_heute", "electric_energy_today", "kWh"],
   heat_energy_today: ["sensor.warmepumpe_warme_heute", "heat_energy_today", "kWh"],
   cop_today: ["sensor.warmepumpe_arbeitszahl_heute", "cop_today"],
+  compressor_starts_today: ["sensor.warmepumpe_kompressorstarts_heute", "compressor_starts_today"],
 };
 
 const HEATING = {
@@ -107,7 +108,7 @@ const HEATING = {
   dhw_setpoint: 50, heating_setpoint: 36, cooling_setpoint: 12, fault: "off",
   flow_temperature: 38, return_temperature: 36, outdoor_temperature: 6, dhw_temperature: 48,
   heating_power: 5.0, power_consumption: 1441, cop: 3.4, compressor_frequency: 29, compressor_current: 7,
-  water_flow: 1.71, electric_energy_today: 4.2, heat_energy_today: 14.6, cop_today: 3.48,
+  water_flow: 1.71, electric_energy_today: 4.2, heat_energy_today: 14.6, cop_today: 3.48, compressor_starts_today: 7,
 };
 const STANDBY = { ...HEATING, heating_power: 0, power_consumption: 18, cop: 0, compressor_frequency: 0,
   compressor_current: 0, water_flow: 0, flow_temperature: 31, return_temperature: 31 };
@@ -366,7 +367,7 @@ test("renders the heating state like the draft", () => {
   assert.deepEqual(v.rows, ["38 °C", "48 °C"]);
   assert.deepEqual(v.metaLong, ["Rücklauf 36 °C · Spreizung 2 K", "Soll 50 °C"]);
   assert.deepEqual(v.marks, ["40%", "75%"]);
-  assert.deepEqual(v.today, ["4,2 kWh", "14,6 kWh", "3,48"]);
+  assert.deepEqual(v.today, ["4,2 kWh", "14,6 kWh", "3,48", "7"]);
   assert.deepEqual(v.hints, ["Warmwasser + Heizen · Smart · Heizen 36 °C", "Keine Störung"]);
   assert.equal(v.flows.length, 2);
   assert.ok(v.flows.every((f) => /\brunning\b/.test(f.className)));
@@ -565,4 +566,16 @@ test("icons take their size before Home Assistant has loaded them; both cards sh
   assert.match(SOURCE, /ha-icon \{[^}]*width: var\(--mdc-icon-size, 24px\); height: var\(--mdc-icon-size, 24px\)/);
   assert.equal((SOURCE.match(/return cardShell\(this, /g) || []).length, 2);
   assert.ok(!/root\.innerHTML = ""[\s\S]*root\.innerHTML = ""/.test(SOURCE), "only the shell clears the shadow root");
+});
+
+test("compressor starts today as fourth value, only when the integration has the sensor", () => {
+  const v = render(loadCard(), {}, mkHass(HEATING));
+  const labels = v.root.querySelectorAll(".today-label").map((e) => e.textContent);
+  assert.deepEqual(labels, ["Strom", "Wärme", "Arbeitszahl", "Starts"]);
+  const cells = v.root.querySelectorAll(".today-cell");
+  cells[3].click();
+  assert.equal(v.card.dispatched[v.card.dispatched.length - 1].detail.entityId, "sensor.warmepumpe_kompressorstarts_heute");
+  const values = { ...HEATING };
+  delete values.compressor_starts_today;
+  assert.deepEqual(render(loadCard(), {}, mkHass(values)).today, ["4,2 kWh", "14,6 kWh", "3,48"], "older integration: three values");
 });
