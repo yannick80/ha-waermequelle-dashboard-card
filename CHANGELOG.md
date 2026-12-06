@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-06
+
 - "Today": the hot water runs in brackets after the compressor starts, e.g. "12 (3)" labelled "Starts (HW)" (needs integration 0.4.0; without its sensor only the starts).
 
 ## [0.3.0] – 2026-12-06
