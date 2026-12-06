@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] – 2026-12-06
+
 - "Today" shows the compressor starts as fourth value next to electricity, heat and COP (integration 0.2.0+; without the sensor the card keeps three values). Slightly smaller today values on phones so four fit.
 
 ## [0.2.1] – 2026-12-05
