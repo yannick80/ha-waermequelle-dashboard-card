@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] – 2026-12-07
+
 - Energy flow: "flow/return" label under the heating temperatures, so "40° → 35°" reads as flow → return.
 - New option `max_frequency` (Hz, also in the editor): the compressor box grows by a second line with the load in % of the maximum frequency.
 
