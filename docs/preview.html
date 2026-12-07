@@ -126,7 +126,7 @@
       const card = document.createElement("waermequelle-dashboard-card");
       card.className = width;
       col.append(head, card);
-      card.setConfig({});
+      card.setConfig(h === HEATING ? { max_frequency: 90 } : {}); // load line on the heating examples
       card.hass = h;
     });
   });

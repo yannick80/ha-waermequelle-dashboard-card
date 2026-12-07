@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Energy flow: "flow/return" label under the heating temperatures, so "40° → 35°" reads as flow → return.
+- New option `max_frequency` (Hz, also in the editor): the compressor box grows by a second line with the load in % of the maximum frequency.
+
 ## [0.4.0] – 2026-12-06
 
 - "Today": the hot water runs in brackets after the compressor starts, e.g. "12 (3)" labelled "Starts (HW)" (needs integration 0.4.0; without its sensor only the starts).
