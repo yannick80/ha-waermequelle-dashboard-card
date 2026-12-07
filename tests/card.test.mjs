@@ -374,7 +374,40 @@ test("renders the heating state like the draft", () => {
   assert.ok(v.flows.every((f) => /\brunning\b/.test(f.className)));
   assert.match(v.flows[0].textContent, /Umwelt 3,6 kW/);
   assert.match(v.flows[0].textContent, /38° → 36°/);
+  assert.match(v.flows[0].textContent, /Vor-\/Rücklauf/);
+  assert.doesNotMatch(v.flows[0].textContent, /%/, "no load without max_frequency");
   assert.ok(v.chart);
+});
+
+const flowTexts = (f) => f.children.filter((c) => c.tagName === "TEXT").map((c) => c.textContent);
+const unitRect = (f) => f.children.filter((c) => c.tagName === "RECT")[0];
+
+test("max_frequency: the unit shows the load in a second line below the Hz", () => {
+  const v = render(loadCard(), { max_frequency: 90 }, mkHass({ ...HEATING, compressor_frequency: 79 }));
+  for (const f of v.flows) {
+    const texts = flowTexts(f);
+    const hz = texts.indexOf("79 Hz");
+    assert.ok(hz >= 0, "Hz stays");
+    assert.equal(texts[hz + 1], "88 %");
+  }
+  const plain = render(loadCard(), {}, mkHass({ ...HEATING, compressor_frequency: 79 }));
+  assert.ok(Number(unitRect(v.flows[0]).attributes.height) > Number(unitRect(plain.flows[0]).attributes.height));
+  // off: the taller unit stays, without a load
+  const off = render(loadCard(), { max_frequency: 90 }, mkHass(STANDBY));
+  assert.ok(flowTexts(off.flows[0]).every((s) => !/%/.test(s)));
+  assert.equal(unitRect(off.flows[0]).attributes.height, unitRect(v.flows[0]).attributes.height);
+});
+
+test("max_frequency must be a positive number", () => {
+  const ctx = loadCard();
+  const Card = ctx.customElements.get("waermequelle-dashboard-card");
+  for (const bad of ["fast", 0, -5]) assert.throws(() => new Card().setConfig({ max_frequency: bad }), /max_frequency/);
+  new Card().setConfig({ max_frequency: "95" });
+});
+
+test("English label under the heating temperatures", () => {
+  const v = render(loadCard(), {}, mkHass(HEATING, { lang: "en" }));
+  assert.match(v.flows[0].textContent, /flow\/return/);
 });
 
 test("renders standby without split bar and with muted tiles", () => {
@@ -492,6 +525,9 @@ test("editor offers the integration's devices and drops defaults", () => {
   const ev = ed.dispatched[0];
   assert.equal(ev.type, "config-changed");
   assert.deepEqual(JSON.parse(JSON.stringify(ev.detail.config)), { device: "hp1", show_chart: false });
+  assert.ok(schema.some((s) => s.name === "max_frequency" && s.selector.number), "max frequency in the editor");
+  ed._onFormValue({ max_frequency: 95 });
+  assert.equal(ed.dispatched[1].detail.config.max_frequency, 95);
 });
 
 // ------------------------------------------------------------ flow geometry
@@ -508,12 +544,20 @@ const circleBox = (cx, cy, r) => ({ x0: cx - r, x1: cx + r, y0: cy - r, y1: cy +
 // longest texts that appear in the schematic
 const SAMPLES = { env: "Umwelt 12,5 kW", elec: "12,50 kW", heat: "12,5 kW", heat_dhw: "12,5 kW",
   outdoor_name: "Außen", outdoor_temp: "-15 °C", unit: "120 Hz", heating_name: "Heizung",
-  heating_temp: "55° → 50°", dhw_name: "Warmwasser", dhw_temp: "65 °C" };
+  heating_temp: "55° → 50°", heating_sub: "Vor-/Rücklauf", dhw_name: "Warmwasser", dhw_temp: "65 °C",
+  unit_load: "100 %" };
 
-for (const compact of [false, true]) {
-  test(`flow layout (${compact ? "phone" : "section"}): pipes end at the symbols, texts do not collide`, () => {
+for (const [compact, tall] of [[false, false], [true, false], [false, true], [true, true]]) {
+  test(`flow layout (${compact ? "phone" : "section"}${tall ? ", with load" : ""}): pipes end at the symbols, texts do not collide`, () => {
     const { flowLayout } = loadCard().module.exports;
-    const L = flowLayout(compact);
+    const L = flowLayout(compact, tall);
+    assert.equal(!!L.labels.unit_load, tall, "load line only with a maximum frequency");
+    if (tall) {
+      const short = flowLayout(compact, false);
+      assert.ok(L.unit.h > short.unit.h, "the unit grows downwards");
+      assert.equal(L.unit.y, short.unit.y);
+      assert.ok(L.labels.unit_load.y > L.labels.unit.y && L.labels.unit_load.y < L.unit.y + L.unit.h, "load below Hz, inside the unit");
+    }
     // pipes start/end exactly at the edges of what they connect
     assert.equal(L.envPipe.x0, L.outdoor.cx + L.outdoor.r);
     assert.equal(L.envPipe.x1, L.unit.x);
@@ -533,7 +577,7 @@ for (const compact of [false, true]) {
         ["heating", circleBox(L.heating.cx, L.heating.cy, L.heating.r)], ["dhw", circleBox(L.dhw.cx, L.dhw.cy, L.dhw.r)],
         ["outdoor", circleBox(L.outdoor.cx, L.outdoor.cy, L.outdoor.r)]];
       for (const [name, s] of solids) {
-        if (key === "unit" && name === "unit") continue; // the frequency sits inside the unit
+        if ((key === "unit" || key === "unit_load") && name === "unit") continue; // frequency and load sit inside the unit
         assert.ok(!overlaps(b, s), `${key} overlaps ${name}`);
       }
       for (const [other, ob] of boxes) assert.ok(!overlaps(b, ob), `${key} overlaps ${other}`);

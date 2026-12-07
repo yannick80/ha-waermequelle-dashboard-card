@@ -75,6 +75,7 @@ const STRINGS = {
     outdoor: "Außen",
     environment: "Umwelt",
     heating: "Heizung",
+    flow_return: "Vor-/Rücklauf",
     cooling: "Kühlung",
     dhw: "Warmwasser",
     off: "aus",
@@ -114,6 +115,7 @@ const STRINGS = {
       title: "Titel",
       show_flow: "Energiefluss anzeigen",
       show_chart: "Tagesverlauf anzeigen",
+      max_frequency: "Maximale Kompressorfrequenz (für %)",
     },
   },
   en: {
@@ -128,6 +130,7 @@ const STRINGS = {
     outdoor: "Outside",
     environment: "Air",
     heating: "Heating",
+    flow_return: "flow/return",
     cooling: "Cooling",
     dhw: "Hot water",
     off: "off",
@@ -167,6 +170,7 @@ const STRINGS = {
       title: "Title",
       show_flow: "Show energy flow",
       show_chart: "Show today's chart",
+      max_frequency: "Maximum compressor frequency (for %)",
     },
   },
 };
@@ -325,10 +329,17 @@ function scalePct(value) {
  * enter heating and hot water horizontally at the symbol's centre. On the phone
  * the symbols are smaller and the kW texts move next to the pipe ends.
  */
-function flowLayout(compact) {
+/** Maximum compressor frequency from the config, or 0 when unset or invalid. */
+function maxFrequency(config) {
+  const f = parseFloat(config && config.max_frequency);
+  return isFinite(f) && f > 0 ? f : 0;
+}
+
+function flowLayout(compact, tall) {
   const W = compact ? 306 : 468;
   const outdoor = compact ? { cx: 28, cy: 68, r: 20 } : { cx: 36, cy: 68, r: 26 };
-  const unit = compact ? { x: 96, y: 38, w: 52, h: 60 } : { x: 158, y: 38, w: 94, h: 60 };
+  // tall: the unit grows downwards for a second line (load in % of max_frequency)
+  const unit = compact ? { x: 96, y: 38, w: 52, h: tall ? 74 : 60 } : { x: 158, y: 38, w: 94, h: tall ? 74 : 60 };
   const ncx = compact ? 208 : 364;
   const heating = { cx: ncx, cy: 30, r: 22 };
   const dhw = { cx: ncx, cy: 106, r: 22 };
@@ -350,9 +361,11 @@ function flowLayout(compact) {
     unit: { x: ucx, y: 88, anchor: "middle", size: 12 },
     heating_name: { x: tx, y: 26, anchor: "start", size: 12 },
     heating_temp: { x: tx, y: 42, anchor: "start", size: 13 },
+    heating_sub: { x: tx, y: 55, anchor: "start", size: 9 },
     dhw_name: { x: tx, y: 102, anchor: "start", size: 12 },
     dhw_temp: { x: tx, y: 118, anchor: "start", size: 13 },
   };
+  if (tall) labels.unit_load = { x: ucx, y: 103, anchor: "middle", size: 11 };
   labels.env = { x: (outdoor.cx + outdoor.r + unit.x) / 2, y: 58, anchor: "middle", size: 11 };
   if (compact) {
     // short pipes: the heat output sits above / below the run into the symbol
@@ -563,6 +576,9 @@ class WaermequelleDashboardCard extends HTMLElement {
       throw new Error("'entities' must be a mapping of role: entity_id");
     }
     if (config.device !== undefined && typeof config.device !== "string") throw new Error("'device' must be a device id");
+    if (config.max_frequency !== undefined && !maxFrequency(config)) {
+      throw new Error("'max_frequency' must be the compressor's maximum frequency in Hz");
+    }
     this._config = Object.assign({}, config);
     this._signature = "";
     this._history = undefined;
@@ -819,7 +835,8 @@ class WaermequelleDashboardCard extends HTMLElement {
   /** Energy flow: air + electricity → heat pump → heating / hot water. */
   _flow(m, t, compact) {
     const v = m.values;
-    const L = flowLayout(compact);
+    const maxHz = maxFrequency(this._config);
+    const L = flowLayout(compact, !!maxHz);
     const on = m.running;
     const root = svg("svg", { class: `flow ${compact ? "compact" : "wide"}${on ? " running" : ""}`, viewBox: `0 0 ${L.W} ${L.H}` });
     const muted = "var(--secondary-text-color)";
@@ -862,6 +879,9 @@ class WaermequelleDashboardCard extends HTMLElement {
     }
     text("elec", on ? `${this._num(v.power_consumption / 1000, 2)} kW` : `${this._num(v.power_consumption, 0)} W`, on ? "var(--hp-elec)" : muted);
     text("unit", on && isFinite(v.compressor_frequency) ? `${this._num(v.compressor_frequency, 0)} Hz` : on ? "" : t.off);
+    if (maxHz && on && isFinite(v.compressor_frequency)) {
+      text("unit_load", `${this._num((v.compressor_frequency / maxHz) * 100, 0)} %`, muted);
+    }
     if (on && isFinite(v.heating_power)) {
       text(m.dhwActive ? "heat_dhw" : "heat", `${this._num(v.heating_power, 1)} kW`, m.dhwActive ? "var(--hp-heat)" : circuit);
     }
@@ -869,6 +889,7 @@ class WaermequelleDashboardCard extends HTMLElement {
     text("heating_temp", isFinite(v.return_temperature)
       ? `${this._num(v.flow_temperature, 0)}° → ${this._num(v.return_temperature, 0)}°`
       : this._temp(v.flow_temperature, m), strong, 500);
+    if (isFinite(v.return_temperature)) text("heating_sub", t.flow_return);
     text("dhw_name", t.dhw);
     text("dhw_temp", this._temp(v.dhw_temperature, m), strong, 500);
     return root;
@@ -967,6 +988,7 @@ class WaermequelleDashboardCardEditor extends HTMLElement {
     return [
       { name: "device", selector: { device: { integration: PLATFORM } } },
       { name: "title", selector: { text: {} } },
+      { name: "max_frequency", selector: { number: { min: 1, max: 400, step: 1, mode: "box", unit_of_measurement: "Hz" } } },
       {
         type: "grid",
         name: "",
