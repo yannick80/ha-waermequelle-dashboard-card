@@ -24,9 +24,11 @@ entities:                # other heat pumps: role → entity
   heating_power: sensor.my_heat_output
 ```
 
-Roles: `power_switch, work_mode, performance_mode, dhw_setpoint, heating_setpoint, cooling_setpoint, fault, flow_temperature, return_temperature, outdoor_temperature, dhw_temperature, heating_power, power_consumption, cop, compressor_frequency, compressor_current, water_flow, electric_energy_today, heat_energy_today, cop_today, compressor_starts_today, dhw_runs_today, dhw_run`.
+Roles: `power_switch, work_mode, performance_mode, dhw_setpoint, heating_setpoint, cooling_setpoint, fault, flow_temperature, return_temperature, outdoor_temperature, dhw_temperature, heating_power, power_consumption, cop, compressor_frequency, compressor_current, water_flow, electric_energy_today, heat_energy_today, cop_today, compressor_starts_today, dhw_runs_today, dhw_run, defrosting`.
 
 In the energy flow the heating shows flow → return temperature. With `max_frequency` (the maximum compressor frequency from the manufacturer) the compressor box grows by a line with the current frequency as a share of that maximum, e.g. 79 Hz of 90 Hz → 88 %. That is the compressor speed, not the heat output.
+
+During a **defrost** (the integration's `binary_sensor` "Defrosting", from 0.2.0 on) the heat pump takes heat from the heating water. The card then shows "Defrosting", the heat as negative and running back to the unit, and nothing from the air; today's chart counts that time as 0 kW.
 
 Whether hot water is being heated is estimated (with the integration from 0.2.0 on its `binary_sensor` "hot water run" is used, same rule): in a hot water mode, a flow at least the tank temperature and more than 4 K above the heating setpoint counts as a hot water run.
 
