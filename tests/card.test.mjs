@@ -453,6 +453,30 @@ test("the day chart counts a defrost as 0 kW", () => {
   assert.equal(defrostTimes(undefined, day).length, 0);
 });
 
+test("no peak in the day chart while a defrost is still running", () => {
+  const { chartPoints, defrostTimes } = loadCard().module.exports;
+  const day = 1_000_000_000_000;
+  const s = (sec) => (day + sec * 1000) / 1000;
+  const now = day + 1100 * 1000;
+  const heat = [{ s: "5", lu: s(0) }, { s: "12", lu: s(1000) }, { s: "16.8", lu: s(1060) }];
+  const pts = chartPoints(heat, day, now, 0, defrostTimes([{ s: "on", lu: s(1030) }], now));
+  assert.equal(Math.max(...pts.map((p) => p[1])), 5, JSON.stringify(pts));
+  // ended since the last fetch: 0 kW until now, then the current value
+  const later = now + 120 * 1000;
+  const after = chartPoints(heat, day, later, 6, defrostTimes([{ s: "on", lu: s(1030) }], later));
+  assert.equal(Math.max(...after.map((p) => p[1])), 6, JSON.stringify(after));
+});
+
+test("history fetched just before the defrost was confirmed: the running defrost still counts as 0 kW", () => {
+  const { runningDefrost } = loadCard().module.exports;
+  const now = Date.parse("2026-12-12T09:00:00Z");
+  const state = { state: "on", last_changed: "2026-12-12T08:59:00Z" };
+  assert.deepEqual(JSON.parse(JSON.stringify(runningDefrost(state, now))), [[now - 90000, now]]);
+  assert.equal(runningDefrost({ ...state, state: "off" }, now).length, 0);
+  assert.equal(runningDefrost({ state: "on" }, now).length, 0);
+  assert.equal(runningDefrost(undefined, now).length, 0);
+});
+
 test("the defrost history is fetched with the heating power", async () => {
   const calls = [];
   render(loadCard(), {}, mkHass({ ...HEATING, defrosting: "off" }, { callWS: async (msg) => { calls.push(msg); return {}; } }));

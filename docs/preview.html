@@ -88,7 +88,9 @@
         const now = Date.now() / 1000;
         const defrosts = [{ s: "off", lu: start }, { s: "on", lu: start + 8.2 * 3600 }, { s: "off", lu: start + 8.3 * 3600 }];
         if (defrosting) defrosts.push({ s: "on", lu: now - 90 });
-        return { [msg.entity_ids[1]]: defrosts, [msg.entity_ids[0]]: curve.map((v, i) => ({ s: String(v), lu: start + i * 1800 + 1 })) };
+        const heat = curve.map((v, i) => ({ s: String(v), lu: start + i * 1800 + 1 })).filter((p) => p.lu <= now);
+        if (defrosting) heat.push({ s: "17.6", lu: now - 60 }); // must not show as a peak
+        return { [msg.entity_ids[1]]: defrosts, [msg.entity_ids[0]]: heat };
       } };
     for (const [role, [id, key, unit]] of Object.entries(E)) {
       h.entities[id] = { entity_id: id, device_id: "hp", platform: "tuya_heat_pump", translation_key: key };
