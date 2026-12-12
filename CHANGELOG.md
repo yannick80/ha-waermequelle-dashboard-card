@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.1] – 2026-12-12
+
 - Defrosts are shown as such: "Defrosting" instead of "Heating", the heat as negative and running back from the water to the unit, nothing from the air. Before, the card showed up to 17 kW of heating power although heat was taken from the heating water.
 - Today's chart counts defrosts as 0 kW instead of showing them as heating peaks.
 
