@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.2] – 2026-12-12
+
 - Today's chart no longer shows a peak at its end while a defrost is running.
 
 ## [0.5.1] – 2026-12-12
