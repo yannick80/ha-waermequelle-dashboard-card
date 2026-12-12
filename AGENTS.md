@@ -50,6 +50,9 @@ README.md, CHANGELOG.md, LICENSE
   the config always wins. Never match entity IDs by pattern.
 - "Hot water run" is an estimate (`DHW_MARGIN`): hot water mode, flow ≥ tank
   temperature − 2 K and > heating setpoint + 4 K. Keep README in sync.
+- Heat is signed (`heatKw`): the device reports |flow − return| × water flow, so it
+  is negative while flow < return outside the cooling modes. The card keeps its
+  height during a defrost (empty split bar), else the dashboard jumps.
 - Phone layout via `@container (max-width: 400px)` on `ha-card`
   (`container-type: inline-size`): compact flow SVG and short row texts. Both
   variants are always rendered; without container queries the wide one shows.

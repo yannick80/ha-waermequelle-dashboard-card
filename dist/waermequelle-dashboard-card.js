@@ -43,17 +43,19 @@ const ROLES = {
   cop_today: "cop_today",
   compressor_starts_today: "compressor_starts_today",
   dhw_runs_today: "dhw_runs_today",
+  defrosting: "defrosting",
 };
 const ROLE_DOMAIN = {
   power_switch: "switch", work_mode: "select", performance_mode: "select",
   dhw_setpoint: "number", heating_setpoint: "number", cooling_setpoint: "number", fault: "binary_sensor",
-  dhw_run: "binary_sensor",
+  dhw_run: "binary_sensor", defrosting: "binary_sensor",
 };
 
 const RUNNING_W = 100; // above this electric power the compressor counts as running
 const DHW_MARGIN = 4; // K the flow must be above the heating setpoint to count as hot water run
 const TEMP_SCALE = [20, 60]; // °C range of the temperature bars
 const CHART_MIN_KW = 6;
+const DEFROST_CONFIRM_MS = 30000; // the integration reports a defrost once it lasted this long
 
 const FLOW_ICONS = {
   air: "M4,10A1,1 0 0,1 3,9A1,1 0 0,1 4,8H12A2,2 0 0,0 14,6A2,2 0 0,0 12,4C11.45,4 10.95,4.22 10.59,4.59C10.2,5 9.56,5 9.17,4.59C8.78,4.2 8.78,3.56 9.17,3.17C9.9,2.45 10.9,2 12,2A4,4 0 0,1 16,6A4,4 0 0,1 12,10H4M19,12A1,1 0 0,0 20,11A1,1 0 0,0 19,10C18.72,10 18.47,10.11 18.29,10.29C17.9,10.68 17.27,10.68 16.88,10.29C16.5,9.9 16.5,9.27 16.88,8.88C17.42,8.34 18.17,8 19,8A3,3 0 0,1 22,11A3,3 0 0,1 19,14H5A1,1 0 0,1 4,13A1,1 0 0,1 5,12H19M18,18H4A1,1 0 0,1 3,17A1,1 0 0,1 4,16H18A3,3 0 0,1 21,19A3,3 0 0,1 18,22C17.17,22 16.42,21.66 15.88,21.12C15.5,20.73 15.5,20.1 15.88,19.71C16.27,19.32 16.9,19.32 17.29,19.71C17.47,19.89 17.72,20 18,20A1,1 0 0,0 19,19A1,1 0 0,0 18,18Z",
@@ -71,6 +73,8 @@ const STRINGS = {
     standby: "Standby",
     pump_off: "Pumpe aus",
     not_running: "läuft nicht",
+    from_water: "aus dem Wasser",
+    defrosting: "taut ab",
     from_env: "aus {v} kW Umwelt",
     outdoor: "Außen",
     environment: "Umwelt",
@@ -80,6 +84,7 @@ const STRINGS = {
     dhw: "Warmwasser",
     off: "aus",
     heat_source: "Woher die Wärme kommt",
+    defrost_source: "Abtauung: Wärme kommt aus dem Wasser",
     env_share: "Umwelt {p} %",
     elec_share: "Strom {p} %",
     supply: "Vorlauf",
@@ -99,6 +104,7 @@ const STRINGS = {
     status_heating: "Heizen · {f} Hz",
     status_cooling: "Kühlen · {f} Hz",
     status_dhw: "Warmwasser · {f} Hz",
+    status_defrost: "Taut ab · {f} Hz",
     status_running: "Läuft · {f} Hz",
     status_idle: "Bereit · Kompressor aus",
     status_off: "Aus",
@@ -126,6 +132,8 @@ const STRINGS = {
     standby: "Standby",
     pump_off: "Pump off",
     not_running: "not running",
+    from_water: "from the water",
+    defrosting: "defrosting",
     from_env: "{v} kW from the air",
     outdoor: "Outside",
     environment: "Air",
@@ -135,6 +143,7 @@ const STRINGS = {
     dhw: "Hot water",
     off: "off",
     heat_source: "Where the heat comes from",
+    defrost_source: "Defrost: heat comes from the water",
     env_share: "Air {p} %",
     elec_share: "Electricity {p} %",
     supply: "Flow",
@@ -154,6 +163,7 @@ const STRINGS = {
     status_heating: "Heating · {f} Hz",
     status_cooling: "Cooling · {f} Hz",
     status_dhw: "Hot water · {f} Hz",
+    status_defrost: "Defrosting · {f} Hz",
     status_running: "Running · {f} Hz",
     status_idle: "Ready · compressor off",
     status_off: "Off",
@@ -276,8 +286,15 @@ function model(hass, config) {
   const freq = v.compressor_frequency;
   m.running = m.on && ((isFinite(freq) && freq > 0) || (!isFinite(freq) && isFinite(power) && power > RUNNING_W));
   const heat = isFinite(v.heating_power) ? v.heating_power : NaN;
-  m.environment = m.running && isFinite(heat) && isFinite(power) ? Math.max(heat - power / 1000, 0) : NaN;
-  m.envShare = m.running && heat > 0 && isFinite(m.environment) ? Math.round((m.environment / heat) * 100) : NaN;
+  // The device reports |flow − return| × water flow. While the flow is colder than the
+  // return (defrost; not when cooling) that heat is taken from the water: negative.
+  const coolMode = m.workMode === "cool" || m.workMode === "wth_cool";
+  m.defrosting = m.running && !coolMode && stateOf(hass, r.defrosting) === "on";
+  m.heatBack = m.running && !coolMode && heat > 0 && v.flow_temperature < v.return_temperature;
+  m.heatKw = m.heatBack ? -heat : m.defrosting ? 0 : heat;
+  m.gains = m.running && !m.heatBack && !m.defrosting;
+  m.environment = m.gains && isFinite(heat) && isFinite(power) ? Math.max(heat - power / 1000, 0) : NaN;
+  m.envShare = m.gains && heat > 0 && isFinite(m.environment) ? Math.round((m.environment / heat) * 100) : NaN;
 
   // What is heated right now? The device does not say; a hot water run needs a
   // flow well above the heating setpoint and at least the tank temperature.
@@ -301,8 +318,8 @@ function model(hass, config) {
   else if (!m.on) m.status = { kind: "", key: "status_off" };
   else if (!m.running) m.status = { kind: "", key: "status_idle" };
   else {
-    const key = dhwActive ? "status_dhw" : m.cooling ? "status_cooling" : mode ? "status_heating" : "status_running";
-    m.status = { kind: m.cooling ? "cold" : "heat", key: key, args: { f: isFinite(freq) ? Math.round(freq) : "–" } };
+    const key = m.defrosting ? "status_defrost" : dhwActive ? "status_dhw" : m.cooling ? "status_cooling" : mode ? "status_heating" : "status_running";
+    m.status = { kind: m.cooling || m.defrosting ? "cold" : "heat", key: key, args: { f: isFinite(freq) ? Math.round(freq) : "–" } };
   }
   const elecDay = v.electric_energy_today;
   const heatDay = v.heat_energy_today;
@@ -386,9 +403,39 @@ function flowLayout(compact, tall) {
 
 // ------------------------------------------------------------ chart
 
-/** History (minimal response) → [[ms, kW], …] from midnight to now. */
-function chartPoints(history, dayStart, now, current) {
-  const pts = [];
+/** History of the defrost sensor → [[start, end], …] in ms. */
+function defrostTimes(history, now) {
+  const times = [];
+  let start;
+  for (const item of history || []) {
+    const t = (item.lu !== undefined ? item.lu : item.last_updated) * 1000;
+    if (!isFinite(t)) continue;
+    const on = (item.s !== undefined ? item.s : item.state) === "on";
+    if (on && start === undefined) start = t - DEFROST_CONFIRM_MS;
+    else if (!on && start !== undefined) {
+      times.push([start, t]);
+      start = undefined;
+    }
+  }
+  if (start !== undefined) times.push([start, now]);
+  return times;
+}
+
+/** Step points with 0 kW during the given times; the last value inside one holds again after it. */
+function withoutDefrosts(points, times) {
+  let pts = points;
+  for (const d of times) {
+    const before = pts.filter((p) => p[0] < d[0]);
+    const upToEnd = pts.filter((p) => p[0] <= d[1]);
+    if (!upToEnd.length) continue;
+    pts = before.concat([[d[0], 0], [d[1], upToEnd[upToEnd.length - 1][1]]], pts.filter((p) => p[0] > d[1]));
+  }
+  return pts;
+}
+
+/** History (minimal response) → [[ms, kW], …] from midnight to now; defrosts count as 0 kW. */
+function chartPoints(history, dayStart, now, current, defrosts) {
+  let pts = [];
   let before;
   for (const item of history || []) {
     const t = (item.lu !== undefined ? item.lu : item.last_updated) * 1000;
@@ -399,6 +446,7 @@ function chartPoints(history, dayStart, now, current) {
     else pts.push([t, value]);
   }
   if (before !== undefined || pts.length) pts.unshift([dayStart, before !== undefined ? before : 0]);
+  pts = withoutDefrosts(pts, (defrosts || []).filter((d) => d[1] > dayStart).map((d) => [Math.max(d[0], dayStart), d[1]]));
   if (isFinite(current)) pts.push([now, current]);
   else if (pts.length) pts.push([now, pts[pts.length - 1][1]]);
   return pts;
@@ -509,8 +557,10 @@ const STYLE = `
   .pipe { fill: none; stroke-width: 3; stroke-linecap: round; }
   .pipe.dots { stroke-dasharray: 1 7; }
   .running .pipe.dots { animation: hp-flow 1.2s linear infinite; }
+  .running .pipe.dots.back { animation-direction: reverse; }
+  .running .pipe.dots.still { animation: none; }
   @keyframes hp-flow { to { stroke-dashoffset: -8; } }
-  @media (prefers-reduced-motion: reduce) { .running .pipe.dots { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .running .pipe.dots, .running .pipe.dots.back { animation: none; } }
   .label { display: flex; justify-content: space-between; font-size: 12px; color: var(--secondary-text-color); margin: 4px 0 5px; }
   .split { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: rgba(127,127,127,0.2); }
   .split-env { background: var(--hp-env); }
@@ -566,6 +616,7 @@ class WaermequelleDashboardCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._signature = "";
     this._history = undefined;
+    this._defrosts = undefined;
     this._historyFetched = 0;
   }
 
@@ -582,6 +633,7 @@ class WaermequelleDashboardCard extends HTMLElement {
     this._config = Object.assign({}, config);
     this._signature = "";
     this._history = undefined;
+    this._defrosts = undefined;
     this._historyFetched = 0;
     if (this._hass) this._safeUpdate();
   }
@@ -634,7 +686,7 @@ class WaermequelleDashboardCard extends HTMLElement {
       const st = this._hass.states && this._hass.states[r[k]];
       return st ? [st.state, k === "fault" ? st.attributes && st.attributes.error_codes : 0] : null;
     });
-    const sig = JSON.stringify([langOf(this._hass), this._config, watched, this._history ? this._history.length : -1, this._historyFetched]);
+    const sig = JSON.stringify([langOf(this._hass), this._config, watched, this._history ? this._history.length : -1, this._defrosts ? this._defrosts.length : -1, this._historyFetched]);
     if (sig !== this._signature) {
       this._signature = sig;
       this._render(m);
@@ -701,8 +753,8 @@ class WaermequelleDashboardCard extends HTMLElement {
     // tiles
     const tiles = card.appendChild(el("div", m.running ? "tiles" : "tiles idle"));
     tiles.appendChild(this._tile("mdi:fire", t.heating_power,
-      m.running ? this._num(v.heating_power, 1) : "0", "kW",
-      m.running && isFinite(v.water_flow) ? `${this._num(v.water_flow, 2)} m³/h` : m.running ? "" : t.pump_off,
+      m.running ? this._num(m.heatKw, 1) : "0", "kW",
+      m.running && !m.gains ? t.from_water : m.running && isFinite(v.water_flow) ? `${this._num(v.water_flow, 2)} m³/h` : m.running ? "" : t.pump_off,
       r.heating_power));
     const amps = isFinite(v.compressor_current) ? `${this._num(v.compressor_current, 0)} A · ` : "";
     tiles.appendChild(this._tile("mdi:lightning-bolt", t.power,
@@ -711,7 +763,8 @@ class WaermequelleDashboardCard extends HTMLElement {
       r.power_consumption));
     tiles.appendChild(this._tile("mdi:gauge", t.cop,
       m.running && isFinite(v.cop) ? this._num(v.cop, 1) : "–", "",
-      m.running && isFinite(m.environment) ? fmt(t.from_env, { v: this._num(m.environment, 1) }) : t.not_running,
+      m.running && isFinite(m.environment) ? fmt(t.from_env, { v: this._num(m.environment, 1) })
+        : m.defrosting ? t.defrosting : m.running ? "" : t.not_running,
       r.cop));
 
     // energy flow
@@ -735,6 +788,12 @@ class WaermequelleDashboardCard extends HTMLElement {
       const b = legend.appendChild(el("span"));
       b.appendChild(el("i", "dot")).style.setProperty("background", "var(--hp-elec)");
       b.appendChild(el("span", "", fmt(t.elec_share, { p: 100 - m.envShare })));
+    } else if (m.running && !m.gains) {
+      // same height as the split, so the dashboard does not jump at every defrost
+      const label = card.appendChild(el("div", "label"));
+      label.appendChild(el("span", "", m.defrosting ? t.defrost_source : t.heat_source));
+      card.appendChild(el("div", "split"));
+      card.appendChild(el("div", "legend")).appendChild(el("span", "", "\u00a0"));
     }
 
     // temperatures
@@ -846,7 +905,7 @@ class WaermequelleDashboardCard extends HTMLElement {
     const circuit = m.cooling ? "var(--hp-cold)" : "var(--hp-heat)";
 
     const pipe = (d, color, dots) =>
-      root.appendChild(svg("path", { class: dots ? "pipe dots" : "pipe", d: d, stroke: color, opacity: on ? 1 : 0.35 }));
+      root.appendChild(svg("path", { class: dots ? `pipe ${dots}` : "pipe", d: d, stroke: color, opacity: on ? 1 : 0.35 }));
     const text = (key, s, color, weight) => {
       const l = L.labels[key];
       if (!l || s === "") return;
@@ -861,16 +920,22 @@ class WaermequelleDashboardCard extends HTMLElement {
       glyph(n.cx, n.cy, size, path, color);
     };
 
-    pipe(L.envPipe.d, "var(--hp-env)", true);
-    pipe(L.elecPipe.d, "var(--hp-elec)", true);
-    pipe(L.heatingPipe.d, m.spaceActive ? circuit : idle);
-    pipe(L.dhwPipe.d, m.dhwActive ? "var(--hp-heat)" : idle);
+    // defrost: nothing comes from the air, the heat runs from the water back to the unit
+    const resting = on && !m.gains;
+    const water = (d, active, color) => {
+      if (active && m.heatBack) pipe(d, "var(--hp-cold)", "dots back");
+      else pipe(d, active && !resting ? color : idle);
+    };
+    pipe(L.envPipe.d, resting ? idle : "var(--hp-env)", resting ? "dots still" : "dots");
+    pipe(L.elecPipe.d, "var(--hp-elec)", "dots");
+    water(L.heatingPipe.d, m.spaceActive, circuit);
+    water(L.dhwPipe.d, m.dhwActive, "var(--hp-heat)");
 
     node(L.outdoor, FLOW_ICONS.air, muted, L.outdoor.r);
     root.appendChild(svg("rect", { x: L.unit.x, y: L.unit.y, width: L.unit.w, height: L.unit.h, rx: 12, fill: soft }));
-    glyph(L.unit.x + L.unit.w / 2, 60, 26, FLOW_ICONS.pump, on ? circuit : muted);
-    node(L.heating, FLOW_ICONS.radiator, m.spaceActive ? circuit : muted, 22);
-    node(L.dhw, FLOW_ICONS.boiler, m.dhwActive ? "var(--hp-heat)" : muted, 22);
+    glyph(L.unit.x + L.unit.w / 2, 60, 26, FLOW_ICONS.pump, resting ? "var(--hp-cold)" : on ? circuit : muted);
+    node(L.heating, FLOW_ICONS.radiator, m.spaceActive && !resting ? circuit : muted, 22);
+    node(L.dhw, FLOW_ICONS.boiler, m.dhwActive && !resting ? "var(--hp-heat)" : muted, 22);
 
     text("outdoor_name", t.outdoor);
     text("outdoor_temp", this._temp(v.outdoor_temperature, m), strong, 500);
@@ -882,8 +947,9 @@ class WaermequelleDashboardCard extends HTMLElement {
     if (maxHz && on && isFinite(v.compressor_frequency)) {
       text("unit_load", `${this._num((v.compressor_frequency / maxHz) * 100, 0)} %`, muted);
     }
-    if (on && isFinite(v.heating_power)) {
-      text(m.dhwActive ? "heat_dhw" : "heat", `${this._num(v.heating_power, 1)} kW`, m.dhwActive ? "var(--hp-heat)" : circuit);
+    if (on && isFinite(m.heatKw) && (m.gains || m.heatBack)) {
+      text(m.dhwActive ? "heat_dhw" : "heat", `${this._num(m.heatKw, 1)} kW`,
+        m.heatBack ? "var(--hp-cold)" : m.dhwActive ? "var(--hp-heat)" : circuit);
     }
     text("heating_name", m.cooling ? t.cooling : t.heating);
     text("heating_temp", isFinite(v.return_temperature)
@@ -900,7 +966,8 @@ class WaermequelleDashboardCard extends HTMLElement {
     const now = Date.now();
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
-    const pts = chartPoints(this._history, start.getTime(), now, m.values.heating_power);
+    const current = isFinite(m.heatKw) ? Math.max(m.heatKw, 0) : NaN;
+    const pts = chartPoints(this._history, start.getTime(), now, current, defrostTimes(this._defrosts, now));
     const p = chartPath(pts, start.getTime(), 468, 52);
     const chart = wrap.appendChild(svg("svg", { class: "chart", viewBox: "0 0 468 52", preserveAspectRatio: "none" }));
     chart.appendChild(svg("line", { x1: 0, y1: 50, x2: 468, y2: 50, stroke: "var(--divider-color, rgba(127,127,127,0.25))", "vector-effect": "non-scaling-stroke" }));
@@ -923,6 +990,7 @@ class WaermequelleDashboardCard extends HTMLElement {
     const now = Date.now();
     if (!force && now - this._historyFetched < 5 * 60000) return;
     const id = m.roles.heating_power;
+    const defrostId = m.roles.defrosting;
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
     this._fetching = true;
@@ -931,12 +999,13 @@ class WaermequelleDashboardCard extends HTMLElement {
       const res = await this._hass.callWS({
         type: "history/history_during_period",
         start_time: start.toISOString(),
-        entity_ids: [id],
+        entity_ids: defrostId ? [id, defrostId] : [id],
         minimal_response: true,
         no_attributes: true,
         significant_changes_only: false,
       });
       this._history = (res && res[id]) || [];
+      this._defrosts = (res && defrostId && res[defrostId]) || [];
       this._safeUpdate();
     } catch (e) {
       console.warn("waermequelle-dashboard-card: history unavailable", e);
@@ -1602,6 +1671,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     WaermequelleDashboardCardEditor: WaermequelleDashboardCardEditor,
     chartPath: chartPath,
     chartPoints: chartPoints,
+    defrostTimes: defrostTimes,
     discover: discover,
     flowLayout: flowLayout,
     model: model,

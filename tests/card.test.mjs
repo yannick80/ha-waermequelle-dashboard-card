@@ -102,6 +102,7 @@ const ENTITIES = {
   cop_today: ["sensor.warmepumpe_arbeitszahl_heute", "cop_today"],
   compressor_starts_today: ["sensor.warmepumpe_kompressorstarts_heute", "compressor_starts_today"],
   dhw_runs_today: ["sensor.warmepumpe_warmwasserlaufe_heute", "dhw_runs_today"],
+  defrosting: ["binary_sensor.warmepumpe_abtauung", "defrosting"],
 };
 
 const HEATING = {
@@ -212,7 +213,7 @@ test("every color-mix() has a plain fallback right before it, no gap/inset", () 
 
 test("finds the integration's entities by platform and translation_key", () => {
   const { discover } = loadCard().module.exports;
-  const hass = mkHass(HEATING);
+  const hass = mkHass({ ...HEATING, defrosting: "off" });
   const { roles, device, deviceName } = discover(hass, {});
   assert.equal(device, "hp1");
   assert.equal(deviceName, "Wärmepumpe");
@@ -382,6 +383,82 @@ test("renders the heating state like the draft", () => {
 const flowTexts = (f) => f.children.filter((c) => c.tagName === "TEXT").map((c) => c.textContent);
 const unitRect = (f) => f.children.filter((c) => c.tagName === "RECT")[0];
 
+// measured 2026-12-08 07:13: the device reports |flow − return| × water flow as heat
+const DEFROST = { ...HEATING, defrosting: "on", flow_temperature: 27, return_temperature: 36, heating_power: 17.6,
+  power_consumption: 3195, compressor_frequency: 66, cop: "unknown" };
+const pipes = (f) => f.children.filter((c) => c.tagName === "PATH").map((c) => [c.className, c.attributes.stroke]);
+
+test("defrost: heat is taken from the water, nothing comes from the air", () => {
+  const v = render(loadCard(), {}, mkHass(DEFROST));
+  assert.equal(v.badge, "Taut ab · 66 Hz");
+  assert.match(v.badgeClass, /\bcold\b/);
+  assert.deepEqual(v.tiles, ["-17,6 kW", "3.195 W", "–"]);
+  assert.deepEqual(v.tileSubs, ["aus dem Wasser", "7 A · 66 Hz", "taut ab"]);
+  assert.deepEqual(v.split, [], "no shares of air and electricity");
+  // label, bar and legend stay (empty): otherwise the dashboard jumps at every defrost
+  const blocks = (x) => x.root.querySelector("ha-card").children.map((c) => c.className.split(" ")[0]);
+  assert.deepEqual(blocks(v), blocks(render(loadCard(), {}, mkHass(HEATING))));
+  assert.match(v.text, /Abtauung: Wärme kommt aus dem Wasser/);
+  for (const f of v.flows) {
+    assert.ok(flowTexts(f).includes("-17,6 kW"));
+    assert.doesNotMatch(f.textContent, /Umwelt/);
+    const [env, , heating, dhw] = pipes(f);
+    assert.equal(env[1], "rgba(127,127,127,0.5)", "air pipe idle");
+    assert.match(heating[0], /\bback\b/, "flows back to the heat pump");
+    assert.doesNotMatch(dhw[0], /\bback\b/);
+  }
+});
+
+test("defrost during a hot water run takes the heat from the tank circuit", () => {
+  const hass = mkHass({ ...DEFROST, flow_temperature: 40, return_temperature: 46 });
+  hass.entities["binary_sensor.dhw"] = { entity_id: "binary_sensor.dhw", device_id: "hp1", platform: "tuya_heat_pump", translation_key: "dhw_run" };
+  hass.states["binary_sensor.dhw"] = { entity_id: "binary_sensor.dhw", state: "on", attributes: {} };
+  const v = render(loadCard(), {}, hass);
+  assert.equal(v.badge, "Taut ab · 66 Hz");
+  const [, , heating, dhw] = pipes(v.flows[0]);
+  assert.match(dhw[0], /\bback\b/);
+  assert.doesNotMatch(heating[0], /\bback\b/);
+});
+
+test("end of a defrost: flow warm again, sensor still on: no heat yet", () => {
+  const v = render(loadCard(), {}, mkHass({ ...DEFROST, flow_temperature: 36, return_temperature: 34, heating_power: 3.7 }));
+  assert.equal(v.tiles[0], "0,0 kW");
+  assert.ok(v.flows.every((f) => pipes(f).every((p) => !/\bback\b/.test(p[0]))));
+});
+
+test("flow colder than return without a defrost: no gain from the air; cooling is not a defrost", () => {
+  const v = render(loadCard(), {}, mkHass({ ...DEFROST, defrosting: "off" }));
+  assert.equal(v.badge, "Heizen · 66 Hz");
+  assert.equal(v.tiles[0], "-17,6 kW");
+  assert.deepEqual(v.split, []);
+  const cool = render(loadCard(), {}, mkHass({ ...HEATING, work_mode: "cool", flow_temperature: 12, return_temperature: 17, defrosting: "off" }));
+  assert.equal(cool.tiles[0], "5,0 kW");
+  assert.ok(cool.flows.every((f) => pipes(f).every((p) => !/\bback\b/.test(p[0]))));
+});
+
+test("the day chart counts a defrost as 0 kW", () => {
+  const { chartPoints, defrostTimes } = loadCard().module.exports;
+  const day = 1_000_000_000_000;
+  const s = (sec) => (day + sec * 1000) / 1000;
+  const heat = [{ s: "5", lu: s(0) }, { s: "12", lu: s(1000) }, { s: "17", lu: s(1060) }, { s: "6", lu: s(1200) }, { s: "7", lu: s(1500) }];
+  const times = defrostTimes([{ s: "off", lu: s(0) }, { s: "on", lu: s(1030) }, { s: "off", lu: s(1230) }], day + 2000 * 1000);
+  // the sensor confirms a defrost after 30 s
+  assert.deepEqual(JSON.parse(JSON.stringify(times)), [[day + 1000 * 1000, day + 1230 * 1000]]);
+  const pts = chartPoints(heat, day, day + 2000 * 1000, 7, times);
+  assert.deepEqual(JSON.parse(JSON.stringify(pts.map((p) => [(p[0] - day) / 1000, p[1]]))),
+    [[0, 5], [1000, 0], [1230, 6], [1500, 7], [2000, 7]]);
+  // still defrosting
+  const open = defrostTimes([{ s: "on", lu: s(1030) }], day + 1100 * 1000);
+  assert.equal(chartPoints(heat.slice(0, 3), day, day + 1100 * 1000, 0, open).slice(-1)[0][1], 0);
+  assert.equal(defrostTimes(undefined, day).length, 0);
+});
+
+test("the defrost history is fetched with the heating power", async () => {
+  const calls = [];
+  render(loadCard(), {}, mkHass({ ...HEATING, defrosting: "off" }, { callWS: async (msg) => { calls.push(msg); return {}; } }));
+  assert.deepEqual([...calls[0].entity_ids], ["sensor.warmepumpe_heizleistung", "binary_sensor.warmepumpe_abtauung"]);
+});
+
 test("max_frequency: the unit shows the load in a second line below the Hz", () => {
   const v = render(loadCard(), { max_frequency: 90 }, mkHass({ ...HEATING, compressor_frequency: 79 }));
   for (const f of v.flows) {
@@ -542,7 +619,7 @@ const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a
 const circleBox = (cx, cy, r) => ({ x0: cx - r, x1: cx + r, y0: cy - r, y1: cy + r });
 
 // longest texts that appear in the schematic
-const SAMPLES = { env: "Umwelt 12,5 kW", elec: "12,50 kW", heat: "12,5 kW", heat_dhw: "12,5 kW",
+const SAMPLES = { env: "Umwelt 12,5 kW", elec: "12,50 kW", heat: "-17,6 kW", heat_dhw: "-17,6 kW",
   outdoor_name: "Außen", outdoor_temp: "-15 °C", unit: "120 Hz", heating_name: "Heizung",
   heating_temp: "55° → 50°", heating_sub: "Vor-/Rücklauf", dhw_name: "Warmwasser", dhw_temp: "65 °C",
   unit_load: "100 %" };
