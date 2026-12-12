@@ -421,14 +421,24 @@ function defrostTimes(history, now) {
   return times;
 }
 
-/** Step points with 0 kW during the given times; the last value inside one holds again after it. */
-function withoutDefrosts(points, times) {
+/** The defrost running now, from the sensor's state: the history may be older than it. */
+function runningDefrost(state, now) {
+  const since = state && state.state === "on" ? new Date(state.last_changed).getTime() : NaN;
+  return isFinite(since) ? [[since - DEFROST_CONFIRM_MS, now]] : [];
+}
+
+/**
+ * Step points with 0 kW during the given times; the last value inside one holds
+ * again after it, unless it lasts until now (that value would be a peak).
+ */
+function withoutDefrosts(points, times, now) {
   let pts = points;
   for (const d of times) {
     const before = pts.filter((p) => p[0] < d[0]);
     const upToEnd = pts.filter((p) => p[0] <= d[1]);
     if (!upToEnd.length) continue;
-    pts = before.concat([[d[0], 0], [d[1], upToEnd[upToEnd.length - 1][1]]], pts.filter((p) => p[0] > d[1]));
+    const end = d[1] < now ? [[d[1], upToEnd[upToEnd.length - 1][1]]] : [];
+    pts = before.concat([[d[0], 0]], end, pts.filter((p) => p[0] > d[1]));
   }
   return pts;
 }
@@ -446,7 +456,7 @@ function chartPoints(history, dayStart, now, current, defrosts) {
     else pts.push([t, value]);
   }
   if (before !== undefined || pts.length) pts.unshift([dayStart, before !== undefined ? before : 0]);
-  pts = withoutDefrosts(pts, (defrosts || []).filter((d) => d[1] > dayStart).map((d) => [Math.max(d[0], dayStart), d[1]]));
+  pts = withoutDefrosts(pts, (defrosts || []).filter((d) => d[1] > dayStart).map((d) => [Math.max(d[0], dayStart), d[1]]), now);
   if (isFinite(current)) pts.push([now, current]);
   else if (pts.length) pts.push([now, pts[pts.length - 1][1]]);
   return pts;
@@ -967,7 +977,8 @@ class WaermequelleDashboardCard extends HTMLElement {
     const start = new Date(now);
     start.setHours(0, 0, 0, 0);
     const current = isFinite(m.heatKw) ? Math.max(m.heatKw, 0) : NaN;
-    const pts = chartPoints(this._history, start.getTime(), now, current, defrostTimes(this._defrosts, now));
+    const defrosts = defrostTimes(this._defrosts, now).concat(runningDefrost(this._hass.states[m.roles.defrosting], now));
+    const pts = chartPoints(this._history, start.getTime(), now, current, defrosts);
     const p = chartPath(pts, start.getTime(), 468, 52);
     const chart = wrap.appendChild(svg("svg", { class: "chart", viewBox: "0 0 468 52", preserveAspectRatio: "none" }));
     chart.appendChild(svg("line", { x1: 0, y1: 50, x2: 468, y2: 50, stroke: "var(--divider-color, rgba(127,127,127,0.25))", "vector-effect": "non-scaling-stroke" }));
@@ -1672,6 +1683,7 @@ if (typeof module !== "undefined" && module && module.exports) {
     chartPath: chartPath,
     chartPoints: chartPoints,
     defrostTimes: defrostTimes,
+    runningDefrost: runningDefrost,
     discover: discover,
     flowLayout: flowLayout,
     model: model,
